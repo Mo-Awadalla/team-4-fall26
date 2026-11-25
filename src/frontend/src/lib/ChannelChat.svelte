@@ -27,6 +27,7 @@
 	import { tick } from 'svelte';
 	import {
 		communityRequest,
+		reportMessage,
 		type Channel,
 		type DirectConversation,
 		type Message
@@ -615,6 +616,7 @@
 							<MessageActions
 								{message}
 								onaction={(action) => handleMessageAction(message, action)}
+								onreport={(reason) => reportMessage(base() + '/messages', message.id, reason)}
 								onreact={(emoji) => void change(message, 'POST', '/reactions', { emoji })}
 							/>
 							<EmojiPicker

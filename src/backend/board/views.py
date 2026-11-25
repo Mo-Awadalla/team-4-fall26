@@ -10,9 +10,11 @@ from rest_framework.views import APIView
 
 from accounts.authentication import Auth0Authentication
 from communities.views import CommunitySessionAuthentication
+from spots.models import StudySpot
 
-from .identity import author_stamp, owns, reporter_stamp, viewer_for
+from .identity import author_stamp, owns, viewer_for
 from .models import Comment, Post, PostTag, Report, Tag, TagKind
+from .reporting import file_report
 from .serializers import (
     BodyWriteSerializer,
     CommentQuerySerializer,
@@ -20,7 +22,6 @@ from .serializers import (
     PostQuerySerializer,
     PostSerializer,
     PostWriteSerializer,
-    ReportWriteSerializer,
     TagQuerySerializer,
     normalize_text,
     spot_labels,
@@ -29,7 +30,11 @@ from .serializers import (
 
 
 def readable_posts():
-    return Post.objects.annotate(comment_count=Count("comments")).prefetch_related("tags")
+    return (
+        Post.objects.filter(hidden_at__isnull=True)
+        .annotate(comment_count=Count("comments", filter=Q(comments__hidden_at__isnull=True)))
+        .prefetch_related("tags")
+    )
 
 
 def replace_tags(post: Post, values: list[dict]) -> None:
@@ -110,9 +115,15 @@ class PostsView(BoardView):
                 links = PostTag.objects.filter(tag__kind=kind, tag__key=data[kind])
                 posts = posts.filter(pk__in=links.values("post_id"))
         if "before" in data:
-            posts = posts.filter(pk__lt=data["before"])
+            pinned, post_id = data["before"]
+            if pinned is None:
+                posts = posts.filter(pk__lt=post_id)
+            elif pinned:
+                posts = posts.filter(Q(is_pinned=True, pk__lt=post_id) | Q(is_pinned=False))
+            else:
+                posts = posts.filter(is_pinned=False, pk__lt=post_id)
         limit = data["limit"]
-        page = list(posts.order_by("-id")[: limit + 1])
+        page = list(posts.order_by("-is_pinned", "-id")[: limit + 1])
         return Response(
             {"items": self.serialize_posts(page[:limit]), "has_more": len(page) > limit}
         )
@@ -135,7 +146,9 @@ class PostDetailView(BoardView):
 
     @transaction.atomic
     def patch(self, request: Request, post_id: int):
-        post = get_object_or_404(Post.objects.select_for_update(), pk=post_id)
+        post = get_object_or_404(
+            Post.objects.select_for_update().filter(hidden_at__isnull=True), pk=post_id
+        )
         self.require_owner(post)
         serializer = PostWriteSerializer(
             post, data=request.data, partial=True, context={"viewer": self.viewer}
@@ -143,6 +156,14 @@ class PostDetailView(BoardView):
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         tags = data.pop("tags", None)
+        if post.is_pinned:
+            changed = any(getattr(post, field) != value for field, value in data.items())
+            if tags is not None:
+                changed |= {(tag["kind"], tag["key"]) for tag in tags} != set(
+                    post.tags.values_list("kind", "key")
+                )
+            if changed:
+                data["is_pinned"] = False
         for field, value in data.items():
             setattr(post, field, value)
         post.save(update_fields=[*data, "updated_at"])
@@ -152,7 +173,9 @@ class PostDetailView(BoardView):
 
     @transaction.atomic
     def delete(self, request: Request, post_id: int):
-        post = get_object_or_404(Post.objects.select_for_update(), pk=post_id)
+        post = get_object_or_404(
+            Post.objects.select_for_update().filter(hidden_at__isnull=True), pk=post_id
+        )
         self.require_owner(post)
         post.delete()
         return Response(status=204)
@@ -160,11 +183,11 @@ class PostDetailView(BoardView):
 
 class CommentsView(BoardView):
     def get(self, request: Request, post_id: int):
-        get_object_or_404(Post, pk=post_id)
+        get_object_or_404(Post, pk=post_id, hidden_at__isnull=True)
         query = CommentQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         data = query.validated_data
-        comments = Comment.objects.filter(post_id=post_id)
+        comments = Comment.objects.filter(post_id=post_id, hidden_at__isnull=True)
         if "after" in data:
             comments = comments.filter(pk__gt=data["after"])
         limit = data["limit"]
@@ -184,7 +207,9 @@ class CommentsView(BoardView):
         serializer = BodyWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         # The parent lock keeps its deletion from racing comment insertion.
-        post = get_object_or_404(Post.objects.select_for_update(), pk=post_id)
+        post = get_object_or_404(
+            Post.objects.select_for_update().filter(hidden_at__isnull=True), pk=post_id
+        )
         comment = Comment.objects.create(
             post=post, **serializer.validated_data, **author_stamp(writer)
         )
@@ -194,7 +219,12 @@ class CommentsView(BoardView):
 class CommentDetailView(BoardView):
     @transaction.atomic
     def patch(self, request: Request, comment_id: int):
-        comment = get_object_or_404(Comment.objects.select_for_update(), pk=comment_id)
+        comment = get_object_or_404(
+            Comment.objects.select_for_update(of=("self",)).filter(
+                hidden_at__isnull=True, post__hidden_at__isnull=True
+            ),
+            pk=comment_id,
+        )
         self.require_owner(comment)
         serializer = BodyWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -204,7 +234,12 @@ class CommentDetailView(BoardView):
 
     @transaction.atomic
     def delete(self, request: Request, comment_id: int):
-        comment = get_object_or_404(Comment.objects.select_for_update(), pk=comment_id)
+        comment = get_object_or_404(
+            Comment.objects.select_for_update(of=("self",)).filter(
+                hidden_at__isnull=True, post__hidden_at__isnull=True
+            ),
+            pk=comment_id,
+        )
         self.require_owner(comment)
         comment.delete()
         return Response(status=204)
@@ -215,7 +250,18 @@ class TagsView(BoardView):
         query = TagQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         data = query.validated_data
-        tags = Tag.objects.annotate(post_count=Count("post_links")).filter(post_count__gt=0)
+        tags = (
+            Tag.objects.annotate(
+                post_count=Count("post_links", filter=Q(post_links__post__hidden_at__isnull=True))
+            )
+            .filter(post_count__gt=0)
+            .exclude(
+                kind=TagKind.SPOT,
+                key__in=StudySpot.objects.exclude(
+                    pk__in=StudySpot.objects.public().values("pk")
+                ).values("pk"),
+            )
+        )
         if "kind" in data:
             tags = tags.filter(kind=data["kind"])
         if data.get("q"):
@@ -234,29 +280,26 @@ class ReportView(BoardView):
 
     @transaction.atomic
     def post(self, request: Request, target_id: int):
-        writer = self.viewer.require_writer()
-        serializer = ReportWriteSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        # Capture evidence before an edit or deletion; report fields retain it afterward.
-        target = get_object_or_404(self.target_model.objects.select_for_update(), pk=target_id)
-        reporter = reporter_stamp(writer)
-        reporter_kind = reporter.pop("reporter_kind")
-        reporter_name = reporter.pop("reporter_name")
-        _, created = Report.objects.get_or_create(
-            target_kind=self.target_kind,
-            target_id=target.pk,
-            **reporter,
-            defaults={
-                "reporter_kind": reporter_kind,
-                "reporter_name": reporter_name,
-                "reason": serializer.validated_data["reason"],
-                "target_title": target.title if isinstance(target, Post) else "",
-                "target_body": target.body,
-                "target_author_kind": target.author_kind,
-                "target_author_name": target.author_name,
-            },
+        self.viewer.require_writer()
+        targets = self.target_model.objects.select_for_update(of=("self",)).filter(
+            hidden_at__isnull=True
         )
-        return Response({"reported": True}, status=201 if created else 200)
+        if self.target_model is Comment:
+            targets = targets.filter(post__hidden_at__isnull=True)
+        target = get_object_or_404(targets, pk=target_id)
+        author_user_id = (
+            target.author_account.user_id if target.author_account_id is not None else None
+        )
+        return file_report(
+            request,
+            kind=self.target_kind,
+            target_id=target.pk,
+            title=target.title if isinstance(target, Post) else "",
+            body=target.body,
+            author_name=target.author_name,
+            author_kind=target.author_kind,
+            author_user_id=author_user_id,
+        )
 
 
 class CommentReportView(ReportView):

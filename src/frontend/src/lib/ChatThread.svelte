@@ -4,14 +4,22 @@
 	import { onMount } from 'svelte';
 	import MessageLink from './MessageLink.svelte';
 	import { mergeMessages } from './history';
-	import { communityRequest, type DirectMessage } from './communities';
+	import { communityRequest, reportMessage, type DirectMessage } from './communities';
+	import ContentReport from './ContentReport.svelte';
 	import MessageBody from './MessageBody.svelte';
 	let {
 		url,
 		root,
-		onclose
-	}: { url: string; root: { id: number; content: string }; onclose: () => void } = $props();
+		onclose,
+		privateConversation = false
+	}: {
+		url: string;
+		root: { id: number; content: string };
+		onclose: () => void;
+		privateConversation?: boolean;
+	} = $props();
 	type Reply = DirectMessage & { can_delete?: boolean };
+	let starter = $state<Reply | null>(null);
 	let editing = $state<number | null>(null),
 		draft = $state('');
 	async function change(item: Reply, method: 'PATCH' | 'DELETE') {
@@ -36,6 +44,7 @@
 		more = $state(false);
 	async function load(older = false) {
 		try {
+			starter = await communityRequest<Reply>(url + '/' + root.id);
 			const page = await communityRequest<{ items: Reply[]; has_more: boolean }>(
 				url + '?thread=' + root.id + (older && items.length ? '&before=' + items[0].id : '')
 			);
@@ -78,7 +87,19 @@
 	<header>
 		<strong>Thread</strong><Button variant="ghost" size="sm" onclick={onclose}>Close</Button>
 	</header>
-	<MessageBody content={root.content} />
+	<MessageBody
+		content={starter?.deleted_at ? 'Message deleted' : (starter?.content ?? root.content)}
+	/>
+	{#if !starter?.deleted_at}
+		<ContentReport
+			target="message"
+			limit={2000}
+			onsubmit={(reason) => reportMessage(url, root.id, reason)}
+			evidenceNotice={privateConversation
+				? "Only this message's text and author name will be shared with staff. Other messages and attachments will not be shared."
+				: undefined}
+		/>
+	{/if}
 	<hr />
 	{#if more}<Button variant="ghost" size="sm" onclick={() => void load(true)}
 			>Earlier replies</Button
@@ -114,7 +135,15 @@
 					onclick={() => {
 						if (confirm('Delete this reply?')) void change(item, 'DELETE');
 					}}>Delete</Button
-				>{/if}{/if}{:else}<p>Start the discussion.</p>{/each}
+				>{/if}
+			<ContentReport
+				target="message"
+				limit={2000}
+				onsubmit={(reason) => reportMessage(url, item.id, reason)}
+				evidenceNotice={privateConversation
+					? "Only this message's text and author name will be shared with staff. Other messages and attachments will not be shared."
+					: undefined}
+			/>{/if}{:else}<p>Start the discussion.</p>{/each}
 	<form
 		onsubmit={(e) => {
 			e.preventDefault();

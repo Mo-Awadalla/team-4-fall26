@@ -8,16 +8,21 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import EmojiPicker from './EmojiPicker.svelte';
 	import MessageLink from './MessageLink.svelte';
+	import ContentReport from './ContentReport.svelte';
 	import type { DirectMessage } from './communities';
 
 	let {
 		message,
 		onaction,
-		onreact
+		onreact,
+		onreport,
+		evidenceNotice
 	}: {
 		message: DirectMessage;
 		onaction: (action: 'reply' | 'pin' | 'thread' | 'unread' | 'edit' | 'delete') => void;
 		onreact: (emoji: string) => void;
+		onreport: (reason: string) => Promise<unknown>;
+		evidenceNotice?: string;
 	} = $props();
 	let panel: HTMLDivElement;
 	let trigger: HTMLButtonElement;
@@ -37,7 +42,15 @@
 		window.addEventListener('pointerdown', dismiss, true);
 		window.addEventListener('scroll', dismiss, true);
 		window.addEventListener('resize', dismiss);
+		const resize = new ResizeObserver(() => {
+			const bounds = panel.getBoundingClientRect();
+			if (bounds.bottom > innerHeight - 12) {
+				panel.style.top = Math.max(12, innerHeight - bounds.height - 12) + 'px';
+			}
+		});
+		resize.observe(panel);
 		return () => {
+			resize.disconnect();
 			window.removeEventListener('pointerdown', dismiss, true);
 			window.removeEventListener('scroll', dismiss, true);
 			window.removeEventListener('resize', dismiss);
@@ -141,6 +154,9 @@
 			><Mail size={16} />Mark unread</button
 		>
 	</div>
+	<div class="menu-section">
+		<ContentReport target="message" limit={2000} onsubmit={onreport} {evidenceNotice} />
+	</div>
 	{#if message.mine}<div class="menu-section">
 			<button onclick={() => act('edit')}><Pencil size={16} />Edit message</button><button
 				class="destructive"
@@ -179,6 +195,7 @@
 		width: min(244px, calc(100vw - 24px));
 		max-height: calc(100dvh - 24px);
 		overflow-y: auto;
+		pointer-events: auto;
 		padding: 6px;
 		border: 1px solid var(--line);
 		border-radius: 16px;
@@ -210,6 +227,25 @@
 		border-top: 1px solid var(--line);
 		padding-top: 5px;
 		margin-top: 4px;
+	}
+	.message-actions :global(.content-report) {
+		margin-top: 0;
+		--color-text: var(--ink);
+		--color-muted: var(--muted);
+		--color-border: var(--line);
+		--color-brand-hover: var(--accent);
+	}
+	.menu-section :global(.content-report > button) {
+		width: 100%;
+		border: 0;
+		padding: 10px 12px;
+		background: transparent;
+		text-align: left;
+		font-size: 13px;
+		font-weight: 400;
+	}
+	.message-actions :global(.content-report-form) {
+		padding: 6px;
 	}
 	.menu-section > button {
 		display: flex;

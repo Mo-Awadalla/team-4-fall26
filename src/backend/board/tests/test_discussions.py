@@ -23,6 +23,7 @@ def test_discussion_lifecycle_is_owned_persistent_and_private(guest_client, draf
     assert set(post) == {
         "id",
         "kind",
+        "is_pinned",
         "title",
         "body",
         "tags",

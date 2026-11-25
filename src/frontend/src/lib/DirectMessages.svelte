@@ -19,7 +19,12 @@
 	import Attachment from './Attachment.svelte';
 	import { composeMessage } from './communities';
 	import MessageBody from './MessageBody.svelte';
-	import { communityRequest, type DirectConversation, type DirectMessage } from './communities';
+	import {
+		communityRequest,
+		reportMessage,
+		type DirectConversation,
+		type DirectMessage
+	} from './communities';
 
 	let {
 		conversation,
@@ -384,6 +389,7 @@
 	{#if thread}{#key thread.id}<ChatThread
 				url={base()}
 				root={thread}
+				privateConversation
 				onclose={() => (thread = null)}
 			/>{/key}{/if}
 	<LinkedMessage loaded={messages} url={base()} />
@@ -486,6 +492,8 @@
 							<MessageActions
 								{message}
 								onaction={(value) => action(message, value)}
+								onreport={(reason) => reportMessage(base(), message.id, reason)}
+								evidenceNotice="Only this message's text and author name will be shared with staff. Other messages and attachments will not be shared."
 								onreact={(emoji) => void react(message, emoji)}
 							/>
 						</div>{/if}

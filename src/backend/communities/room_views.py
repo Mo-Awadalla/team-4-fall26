@@ -27,9 +27,12 @@ def room_messages(request, *, community_id=None, channel_id=None, conversation_i
 
 
 class PollVote(CommunityView):
+    @transaction.atomic
     def put(self, request, message_id, **room):
         messages, key = room_messages(request, **room)
-        message = get_object_or_404(messages, pk=message_id, deleted_at__isnull=True)
+        message = get_object_or_404(
+            messages.select_for_update(of=("self",)), pk=message_id, deleted_at__isnull=True
+        )
         if not message.poll_id:
             raise NotFound("Poll unavailable.")
 

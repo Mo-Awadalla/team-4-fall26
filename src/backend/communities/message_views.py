@@ -11,14 +11,19 @@ from django.db.models import Q
 from django.db.models.functions import TruncDate
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.cache import patch_cache_control
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied, Throttled
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from board.models import Report
+from board.reporting import file_report
+
 from .guest_names import guest_name
 from .mentions import targets
 from .models import Channel, Community, Message, Poll, Reaction
+from .moderation import remove_message, snapshot_author_kind
 from .permissions import role_for
 from .views import CommunityView, community_for, guest_id, viewer, visible_channels
 
@@ -278,12 +283,15 @@ class MessageDetail(CommunityView):
             return download(message)
         return Response(message_data(request, message, role))
 
+    @transaction.atomic
     def patch(
         self, request: Request, community_id: int, channel_id: int, message_id: int
     ) -> Response:
         channel = channel_for(community_id, channel_id)
         role = member_role(request, channel)
-        message = message_for(channel, message_id)
+        message = get_object_or_404(
+            Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
+        )
         if message.deleted_at:
             raise NotFound("Message not found.")
         if not is_author(request, message):
@@ -295,25 +303,49 @@ class MessageDetail(CommunityView):
         message.save(update_fields=["content", "edited_at"])
         return Response(message_data(request, message, role))
 
+    @transaction.atomic
     def delete(
         self, request: Request, community_id: int, channel_id: int, message_id: int
     ) -> Response:
         channel = channel_for(community_id, channel_id)
         role = member_role(request, channel)
-        message = message_for(channel, message_id)
+        message = get_object_or_404(
+            Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
+        )
         if not is_author(request, message) and role not in {"owner", "moderator"}:
             raise PermissionDenied("Only the author or a moderator can delete this message.")
-        if message.deleted_at is None:
-            message.content = ""
-            message.deleted_at = timezone.now()
-            message.pinned_at = None
-            message.file_bytes = None
-            message.file_name = ""
-            message.save(
-                update_fields=["content", "deleted_at", "pinned_at", "file_name", "file_bytes"]
-            )
-            Reaction.objects.filter(message=message).delete()
+        remove_message(message)
         return Response(status=204)
+
+
+class MessageReport(CommunityView):
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        patch_cache_control(response, private=True, no_store=True)
+        return response
+
+    @transaction.atomic
+    def post(
+        self, request: Request, community_id: int, channel_id: int, message_id: int
+    ) -> Response:
+        channel = channel_for(community_id, channel_id)
+        member_role(request, channel)
+        message = get_object_or_404(
+            Message.objects.select_for_update(of=("self",)),
+            channel=channel,
+            pk=message_id,
+            deleted_at__isnull=True,
+        )
+        return file_report(
+            request,
+            kind=Report.TargetKind.CHANNEL_MESSAGE,
+            target_id=message.pk,
+            title="",
+            body=message.content,
+            author_name=message.author_name,
+            author_kind=snapshot_author_kind(message.author_id, guest=bool(message.guest_id)),
+            author_user_id=message.author_id,
+        )
 
 
 class MessagePin(CommunityView):
@@ -327,6 +359,7 @@ class MessagePin(CommunityView):
     ) -> Response:
         return self.set_pin(request, community_id, channel_id, message_id, False)
 
+    @transaction.atomic
     def set_pin(
         self, request: Request, community_id: int, channel_id: int, message_id: int, pinned: bool
     ) -> Response:
@@ -334,7 +367,9 @@ class MessagePin(CommunityView):
         role = member_role(request, channel)
         if role not in {"owner", "moderator"}:
             raise PermissionDenied("Only owners and moderators can pin messages.")
-        message = message_for(channel, message_id)
+        message = get_object_or_404(
+            Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
+        )
         if message.deleted_at:
             raise NotFound("Message not found.")
         Message.objects.filter(pk=message.pk).update(pinned_at=timezone.now() if pinned else None)
@@ -357,12 +392,15 @@ class Pins(CommunityView):
 
 
 class MessageReactions(CommunityView):
+    @transaction.atomic
     def post(
         self, request: Request, community_id: int, channel_id: int, message_id: int
     ) -> Response:
         channel = channel_for(community_id, channel_id)
         role = member_role(request, channel)
-        message = message_for(channel, message_id)
+        message = get_object_or_404(
+            Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
+        )
         if message.deleted_at:
             raise NotFound("Message not found.")
         parsed = ReactionInput(data=request.data)

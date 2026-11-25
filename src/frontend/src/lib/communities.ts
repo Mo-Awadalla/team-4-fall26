@@ -124,6 +124,10 @@ export async function communityRequest<T>(path: string, method = 'GET', body?: o
 	return response.status === 204 ? (undefined as T) : await response.json();
 }
 
+export function reportMessage(messagesUrl: string, messageId: number, reason: string) {
+	return communityRequest(`${messagesUrl}/${messageId}/reports`, 'POST', { reason });
+}
+
 export function composeMessage(
 	body: { content: string; reply_to?: number },
 	file: File | undefined

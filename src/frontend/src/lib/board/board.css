@@ -242,6 +242,12 @@
 	-webkit-line-clamp: 3;
 }
 
+.board .board-pinned {
+	color: var(--color-brand-hover);
+	font-size: 13px;
+	font-weight: 700;
+}
+
 .board .board-tags {
 	display: flex;
 	gap: 8px;
@@ -337,15 +343,6 @@
 	width: 100%;
 	justify-content: flex-start;
 	text-align: left;
-}
-
-.board .board-report {
-	margin-top: 12px;
-}
-
-.board .board-report-form {
-	max-width: 620px;
-	margin-top: 12px;
 }
 
 .board .board-comments {

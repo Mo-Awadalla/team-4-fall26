@@ -261,6 +261,7 @@ export type Review = {
 	reply: ReviewReply | null;
 	created_at: string;
 	updated_at: string;
+	hidden_at: string | null;
 } & ReviewDraft;
 
 export type ReviewDraft = {

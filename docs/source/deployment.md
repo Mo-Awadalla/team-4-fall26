@@ -10,6 +10,18 @@ Student profiles work the same way, for the same reason: the usernames are not k
 
 Apply the review reply migration before serving the updated review API. Publish the frontend after the migrated API is ready.
 
+For moderation, apply `accounts.0004_account_activity_permission`,
+`board.0003_moderation_verification`, and `spots.0016_moderation_verification` before serving the
+new API. These migrations leave database defaults in place so the previous API can still insert
+posts and listings. Run the migrations from the updated management package before switching the
+serving package. If you cannot update them separately, use a maintenance window. Publish the
+frontend after the new API is ready.
+
+Before accepting listing submissions, enable Django admin with Terraform's `django_enable_admin`
+setting and provision an authorized reviewer. Otherwise, new or edited listings stay pending with
+no staff access to approve them. Use the [staff permissions](board.md#reports-and-staff-access)
+and [listing approval steps](api.md#managing-listings) to check the setup.
+
 | Part | How it is served | Driven by |
 |---|---|---|
 | Frontend | S3 behind CloudFront, prerendered with `adapter-static` | `just aws-frontend` |

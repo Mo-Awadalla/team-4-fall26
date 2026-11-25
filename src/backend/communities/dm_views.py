@@ -9,10 +9,14 @@ from django.db.models import Count, Exists, F, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce, NullIf
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.cache import patch_cache_control
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.request import Request
 from rest_framework.response import Response
+
+from board.models import Report
+from board.reporting import file_report
 
 from .guest_names import guest_name
 from .mentions import targets
@@ -44,6 +48,7 @@ from .models import (
     Message,
     RoomMemberState,
 )
+from .moderation import remove_message, snapshot_author_kind
 from .permissions import role_for
 from .views import CommunityView, community_for, guest_id, user_id_for, viewer
 
@@ -465,10 +470,11 @@ class DirectMessageDetail(CommunityView):
             return download(message)
         return Response(direct_message_data(message, key))
 
+    @transaction.atomic
     def patch(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
         try:
-            message = DirectMessage.objects.get(
+            message = DirectMessage.objects.select_for_update(of=("self",)).get(
                 pk=message_id, conversation=conversation, deleted_at__isnull=True
             )
         except DirectMessage.DoesNotExist as exc:
@@ -482,24 +488,55 @@ class DirectMessageDetail(CommunityView):
         message.save(update_fields=["content", "edited_at"])
         return Response(direct_message_data(message, key))
 
+    @transaction.atomic
     def delete(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
         try:
-            message = DirectMessage.objects.get(pk=message_id, conversation=conversation)
+            message = DirectMessage.objects.select_for_update(of=("self",)).get(
+                pk=message_id, conversation=conversation
+            )
         except DirectMessage.DoesNotExist as exc:
             raise NotFound("Message not found.") from exc
         if message.sender_key != key:
             raise PermissionDenied("Only the author can delete this message.")
-        if message.deleted_at is None:
-            message.content = ""
-            message.deleted_at = timezone.now()
-            message.pinned_at = None
-            message.file_bytes = None
-            message.file_name = ""
-            message.save(
-                update_fields=["content", "deleted_at", "pinned_at", "file_name", "file_bytes"]
-            )
+        remove_message(message)
         return Response(status=204)
+
+
+class DirectMessageReport(CommunityView):
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        patch_cache_control(response, private=True, no_store=True)
+        return response
+
+    @transaction.atomic
+    def post(self, request: Request, conversation_id: int, message_id: int) -> Response:
+        conversation, _ = conversation_for(request, conversation_id)
+        message = get_object_or_404(
+            DirectMessage.objects.select_for_update(of=("self",)),
+            conversation=conversation,
+            pk=message_id,
+            deleted_at__isnull=True,
+        )
+        variant, _, identity = message.sender_key.partition(":")
+        author_user_id = None
+        if variant == "u" and identity.isascii() and identity.isdecimal():
+            parsed_id = int(identity)
+            if (
+                0 < parsed_id <= 2**63 - 1
+                and get_user_model().objects.filter(pk=parsed_id).exists()
+            ):
+                author_user_id = parsed_id
+        return file_report(
+            request,
+            kind=Report.TargetKind.DIRECT_MESSAGE,
+            target_id=message.pk,
+            title="",
+            body=message.content,
+            author_name=message.author_name,
+            author_kind=snapshot_author_kind(author_user_id, guest=variant == "g"),
+            author_user_id=author_user_id,
+        )
 
 
 class DirectSearch(CommunityView):
@@ -513,6 +550,7 @@ class DirectSearch(CommunityView):
 
 
 class DirectPin(CommunityView):
+    @transaction.atomic
     def put(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
 
@@ -545,10 +583,14 @@ class DirectPins(CommunityView):
 
 
 class DirectReactions(CommunityView):
+    @transaction.atomic
     def put(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
         message = get_object_or_404(
-            DirectMessage, conversation=conversation, pk=message_id, deleted_at__isnull=True
+            DirectMessage.objects.select_for_update(of=("self",)),
+            conversation=conversation,
+            pk=message_id,
+            deleted_at__isnull=True,
         )
 
         class Input(ReactionInput):

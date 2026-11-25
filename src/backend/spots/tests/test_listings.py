@@ -57,7 +57,7 @@ def listing(owner: Account) -> StudySpot:
 
 
 class TestCreating:
-    def test_a_business_creates_a_public_listing(self, owner: Account) -> None:
+    def test_a_business_creates_a_pending_listing(self, owner: Account) -> None:
         response = client_for(owner).post("/listings", LISTING, format="json")
 
         assert response.status_code == 201
@@ -65,8 +65,8 @@ class TestCreating:
         assert body["id"].startswith("listing:")
         assert body["borough"] == "Manhattan"
         assert StudySpot.objects.get(pk=body["id"]).owner == owner
-        # Readable by anyone through the public route, in the public shape.
-        assert APIClient().get(f"/spots/{body['id']}").json() == body
+        assert body["listing_status"] == "pending"
+        assert APIClient().get(f"/spots/{body['id']}").status_code == 404
 
     def test_a_student_cannot(self) -> None:
         student = account("auth0|student", AccountType.STUDENT)
@@ -83,6 +83,7 @@ class TestCreating:
         "change",
         [
             {"id": "facdb:bobst"},
+            {"listing_status": "approved"},
             {"subway_station": "Bleecker St"},
             {"latitude": 91},
             {"borough": "Hoboken"},

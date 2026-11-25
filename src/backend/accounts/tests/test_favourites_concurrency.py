@@ -14,7 +14,7 @@ from django.db import connection, transaction
 from django.test import Client
 
 from accounts.models import Account, AccountType, Favourite
-from spots.models import StudySpot
+from spots.models import ListingStatus, StudySpot
 from spots.tests.test_load_spots import load, write_snapshot
 from spots.tests.test_spots_api import RECORDS
 
@@ -147,7 +147,9 @@ def test_refresh_checks_owned_identifier_collisions_after_acquiring_its_lock(
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with transaction.atomic():
-            owned = StudySpot.objects.create(**owned_record, owner=owner)
+            owned = StudySpot.objects.create(
+                **owned_record, owner=owner, listing_status=ListingStatus.APPROVED
+            )
             response = Client().put(f"/favourites/{owned.pk}", **bearer(access_token))
             assert response.status_code == 204
             previous_spots = list(StudySpot.objects.values())
@@ -221,7 +223,9 @@ def test_owned_listing_deletion_serializes_with_favourite_saves(
 ) -> None:
     owner = api.create_account("auth0|delete-owner", AccountType.BUSINESS)
     owned = StudySpot.objects.create(
-        **{**RECORDS[0], "id": "listing:delete-race", "category": "cafe"}, owner=owner
+        **{**RECORDS[0], "id": "listing:delete-race", "category": "cafe"},
+        owner=owner,
+        listing_status=ListingStatus.APPROVED,
     )
     # Profile synchronization must not serialize the requests on a shared username.
     student_token = token(**{api.NAMESPACE + "username": student.username})

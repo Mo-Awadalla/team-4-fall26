@@ -1,5 +1,6 @@
 import { authenticatedRequest, type Credentials } from './accounts';
 import type { Fetcher } from './api';
+import { communityRequest } from './communities';
 import type { Review, ReviewDraft, ReviewReply, ReviewViewer } from './contract';
 
 function collection(spotId: string): string {
@@ -76,5 +77,32 @@ export function deleteReviewReply(
 		credentials,
 		{ method: 'DELETE' },
 		fetcher
+	);
+}
+
+export function reportReview(
+	spotId: string,
+	reviewId: number,
+	reason: string,
+	credentials: Credentials,
+	fetcher?: Fetcher
+): Promise<{ reported: true }> {
+	return authenticatedRequest(
+		`${collection(spotId)}/${reviewId}/reports`,
+		credentials,
+		{ method: 'POST', body: { reason } },
+		fetcher
+	);
+}
+
+export function reportGuestReview(
+	spotId: string,
+	reviewId: number,
+	reason: string
+): Promise<{ reported: true }> {
+	return communityRequest(
+		`/spots/${encodeURIComponent(spotId)}/reviews/${reviewId}/reports`,
+		'POST',
+		{ reason }
 	);
 }

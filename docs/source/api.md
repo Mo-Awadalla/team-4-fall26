@@ -295,7 +295,9 @@ A created review returns `201`:
 
 ### `GET /spots/{id}/reviews`
 
-Public. Returns the `items` and `pagination` fields from [Listing study spots](#listing-study-spots), plus `summary.average_rating`. The average uses the overall scores of every review for the spot, regardless of page size. It is `null` when the spot has no reviews. `pagination.total` is the full review count.
+Public. Returns the `items` and `pagination` fields from [Listing study spots](#listing-study-spots),
+plus `summary.average_rating`. The count and overall average include only visible reviews,
+regardless of page size. The average is `null` when a spot has no visible reviews.
 
 The only query parameters are `limit` (1 to 100, default 20) and `offset` (default 0). The API returns `422 validation_error` for an unknown parameter or out-of-range value, and `404 not_found` for an unknown spot.
 
@@ -303,11 +305,21 @@ Reviews are newest first, ordered by descending creation time and then descendin
 
 `reply` is `null` or a public object with `body`, `created_at`, and `updated_at`.
 
+### `POST /spots/{id}/reviews/{review_id}/reports`
+
+Sends one visible review to the private staff queue. Send `{"reason":"..."}` with a reason of up to
+2,000 characters. Authenticate with a bearer token or use a guest session established through
+`GET /board/access` with a valid CSRF token. Returns `201` on the first report and `200` for a repeat
+from the same reporter. Both responses contain `{"reported":true}`. Missing or hidden targets
+return `404`.
+
 ### `GET /spots/{id}/reviews/viewer`
 
 Requires a bearer token. The response identifies the caller's role for the spot:
 
-- `{"kind":"student","own_review":null}` if a student has not reviewed it. If they have, `own_review` contains the full review, even when it is not on the current public page.
+- `{"kind":"student","own_review":null}` if a student has not reviewed it. Otherwise `own_review`
+  contains the full review, even if staff hid it or it is not on the current public page. A hidden
+  review has a `hidden_at` timestamp.
 - `{"kind":"owner"}` for the business account that currently owns the listing.
 - `{"kind":"reader"}` for any other signed-in account.
 
@@ -318,6 +330,8 @@ The response is private and not stored in caches. Account-specific information i
 Require a bearer token for a student account. The API identifies the review from the spot and the authenticated account.
 
 `PATCH` accepts any subset of the fields supported by `POST`. Omitted fields stay unchanged. Set an optional score to `null` or the text to `""` to clear it. The API returns the updated review with `200`, or `404` if it does not exist. Editing preserves the original creation date and any owner reply.
+
+If staff hid the review, `PATCH` returns `403`. The author can still delete it.
 
 `DELETE` returns `204` when the review is removed or already absent on an existing spot. Deleting a review also removes its reply. The student can then post a new review.
 
@@ -548,9 +562,15 @@ benefit.
 
 ## Managing listings
 
-A business account can list its own study space. A listing is an ordinary spot to every reader: it appears in `GET /spots`, search and facets, in the same summary shape, with an identifier prefixed `listing:`. The owner is not part of that shape.
+A business account can list its own study space. New listings and changes to approved listings
+stay private until staff approve the submitted details. Imported spots and business listings
+already public when approval was introduced stay public. Only public listings appear in the spot
+list, search, facets, and detail routes. Approval does not change their public response shape.
 
-`POST /listings` takes a JSON body with `name`, `category`, `borough`, `latitude` and `longitude`, and optionally `address`, `neighborhood`, `no_purchase_needed`, `indoor_seating`, `venue_wifi` and `opening_hours`. `PATCH /listings/{id}` takes any subset of the same fields. Both answer with the spot summary. Any other field is rejected with a 422, including the ones the importer derives from city data, such as `subway_station` or `free_public_wifi`. Those stay at their defaults for a listing.
+`POST /listings` takes a JSON body with `name`, `category`, `borough`, `latitude`, and `longitude`.
+It also accepts `address`, `neighborhood`, `no_purchase_needed`, `indoor_seating`, `venue_wifi`,
+and `opening_hours`. `PATCH /listings/{id}` takes any subset of those fields. Owner responses
+include `listing_status`, either `pending` or `approved`. Owners cannot set that field.
 
 ```shell
 curl -X POST http://localhost:7501/listings \
@@ -560,6 +580,11 @@ curl -X POST http://localhost:7501/listings \
 ```
 
 A listing that belongs to another account, and every imported spot, answers 404 to `PATCH` and `DELETE`. `just load-data` replaces only the imported spots, so it keeps listings.
+
+To approve a listing, open **Study spots** in Django admin. Select pending listings and run
+**Review selected pending listings**. Inspect the details and click **Approve reviewed listings**.
+If any selected listing changed while you were reviewing it, open a fresh review before approving.
+The action requires `spots.change_studyspot`.
 
 ## Planned routes
 

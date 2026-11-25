@@ -49,6 +49,7 @@
 	let alive = true;
 	let request = 0;
 	let tagRequest = 0;
+	let cursor: string | undefined;
 
 	onMount(() => {
 		void loadAccess();
@@ -110,9 +111,13 @@
 		error = '';
 		if (!more) posts = [];
 		try {
-			const result = await fetchBoardPosts(current, more ? posts.at(-1)?.id : undefined);
+			const result = await fetchBoardPosts(current, more ? cursor : undefined);
 			if (!alive || generation !== request) return;
-			posts = more ? [...posts, ...result.items] : result.items;
+			posts = more
+				? [...new Map([...posts, ...result.items].map((post) => [post.id, post])).values()]
+				: result.items;
+			const last = result.items.at(-1);
+			cursor = last ? `${last.is_pinned ? 1 : 0}:${last.id}` : undefined;
 			hasMore = result.has_more;
 		} catch (cause) {
 			if (alive && generation === request) error = boardError(cause);
@@ -252,6 +257,7 @@
 			{#each posts as post (post.id)}
 				<li>
 					<article class="board-feed-post" data-post-id={post.id}>
+						{#if post.is_pinned}<p class="board-pinned">Pinned by staff</p>{/if}
 						<p class="board-meta">
 							<span>{kindLabels[post.kind]}</span><span
 								>{post.comment_count} {post.comment_count === 1 ? 'comment' : 'comments'}</span
