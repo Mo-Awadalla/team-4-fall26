@@ -2,6 +2,9 @@ from django.contrib import admin, messages
 from django.db import transaction
 from django.utils import timezone
 
+from communities.models import DirectMessage, Message
+from spots.models import Review
+
 from .models import Comment, Post, Report
 
 AUTHOR_FIELDS = (
@@ -92,24 +95,23 @@ class ReportAdmin(admin.ModelAdmin):
     list_filter = (ReviewStateFilter, "target_kind")
     search_fields = ("target_title", "target_body", "reason")
     readonly_fields = tuple(field.name for field in Report._meta.fields)
-    actions = ("hide_remove_targets", "mark_reviewed")
+    actions = ("hide_targets", "restore_chat_targets", "mark_reviewed")
+    chat_targets = {
+        Report.TargetKind.CHANNEL_MESSAGE: Message,
+        Report.TargetKind.DIRECT_MESSAGE: DirectMessage,
+    }
     target_permissions = {
         Report.TargetKind.POST: "board.change_post",
         Report.TargetKind.COMMENT: "board.change_comment",
         Report.TargetKind.REVIEW: "spots.change_review",
-        Report.TargetKind.CHANNEL_MESSAGE: "communities.delete_message",
-        Report.TargetKind.DIRECT_MESSAGE: "communities.delete_directmessage",
+        Report.TargetKind.CHANNEL_MESSAGE: "communities.change_message",
+        Report.TargetKind.DIRECT_MESSAGE: "communities.change_directmessage",
     }
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
         if not request.user.has_perm("board.view_chat_report"):
-            queryset = queryset.exclude(
-                target_kind__in=[
-                    Report.TargetKind.CHANNEL_MESSAGE,
-                    Report.TargetKind.DIRECT_MESSAGE,
-                ]
-            )
+            queryset = queryset.exclude(target_kind__in=self.chat_targets)
         return queryset
 
     def has_view_permission(self, request, obj=None):
@@ -121,8 +123,7 @@ class ReportAdmin(admin.ModelAdmin):
     def can_view_evidence(self, request, obj):
         return (
             obj is None
-            or obj.target_kind
-            not in {Report.TargetKind.CHANNEL_MESSAGE, Report.TargetKind.DIRECT_MESSAGE}
+            or obj.target_kind not in self.chat_targets
             or request.user.has_perm("board.view_chat_report")
         )
 
@@ -132,19 +133,20 @@ class ReportAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
-    @admin.action(
-        description="Hide/remove reported content and mark reviewed", permissions=["change"]
-    )
-    def hide_remove_targets(self, request, queryset):
+    def can_moderate(self, request, report):
+        return self.can_view_evidence(request, report) and request.user.has_perm(
+            self.target_permissions[report.target_kind]
+        )
+
+    @admin.action(description="Hide reported content and mark reviewed", permissions=["change"])
+    def hide_targets(self, request, queryset):
         denied = 0
         for report in queryset:
-            if not self.can_view_evidence(request, report) or not request.user.has_perm(
-                self.target_permissions[report.target_kind]
-            ):
+            if not self.can_moderate(request, report):
                 denied += 1
                 continue
             with transaction.atomic():
-                self.remove_target(report)
+                self.hide_target(report)
                 Report.objects.filter(pk=report.pk, reviewed_at__isnull=True).update(
                     reviewed_at=timezone.now(), reviewed_by=request.user
                 )
@@ -155,7 +157,7 @@ class ReportAdmin(admin.ModelAdmin):
                 level=messages.WARNING,
             )
 
-    def remove_target(self, report):
+    def hide_target(self, report):
         if report.target_kind == Report.TargetKind.POST:
             Post.objects.filter(pk=report.target_id, hidden_at__isnull=True).update(
                 hidden_at=timezone.now(), is_pinned=False
@@ -165,25 +167,26 @@ class ReportAdmin(admin.ModelAdmin):
                 hidden_at=timezone.now()
             )
         elif report.target_kind == Report.TargetKind.REVIEW:
-            from spots.models import Review
-
             Review.objects.filter(pk=report.target_id, hidden_at__isnull=True).update(
                 hidden_at=timezone.now()
             )
         else:
-            from communities.models import DirectMessage, Message
-            from communities.moderation import remove_message
+            self.chat_target(report).filter(hidden_at__isnull=True).update(hidden_at=timezone.now())
 
-            model = (
-                Message
-                if report.target_kind == Report.TargetKind.CHANNEL_MESSAGE
-                else DirectMessage
-            )
-            target = (
-                model.objects.select_for_update(of=("self",)).filter(pk=report.target_id).first()
-            )
-            if target is not None:
-                remove_message(target)
+    def chat_target(self, report):
+        return self.chat_targets[report.target_kind].objects.filter(
+            pk=report.target_id, deleted_at__isnull=True
+        )
+
+    @admin.action(description="Restore reported messages", permissions=["change"])
+    def restore_chat_targets(self, request, queryset):
+        restored = 0
+        for report in queryset:
+            if report.target_kind in self.chat_targets and self.can_moderate(request, report):
+                restored += (
+                    self.chat_target(report).filter(hidden_at__isnull=False).update(hidden_at=None)
+                )
+        self.message_user(request, f"Restored {restored} hidden message(s).")
 
     @admin.action(description="Mark selected reports reviewed", permissions=["change"])
     def mark_reviewed(self, request, queryset):

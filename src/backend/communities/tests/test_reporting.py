@@ -233,9 +233,9 @@ def test_direct_report_handles_invalid_or_deleted_sender_identity(direct_chat, s
 
 
 @pytest.mark.parametrize("direct", [False, True])
-@pytest.mark.parametrize("staff_removal", [False, True])
+@pytest.mark.parametrize("service_removal", [False, True])
 def test_removal_clears_rich_content_and_prevents_editing_or_reactions(
-    channel_chat, direct_chat, direct, staff_removal
+    channel_chat, direct_chat, direct, service_removal
 ):
     owner, _, community_id, channel_id = channel_chat
     if direct:
@@ -258,7 +258,7 @@ def test_removal_clears_rich_content_and_prevents_editing_or_reactions(
         DirectReaction.objects.create(message_id=selected, actor="g:existing-guest", emoji="👍")
     else:
         Reaction.objects.create(message_id=selected, guest_id="existing-guest", emoji="👍")
-    if staff_removal:
+    if service_removal:
         remove_message(model.objects.get(pk=selected))
     else:
         assert owner.delete(f"{path}/{selected}").status_code == 204
@@ -295,7 +295,7 @@ def test_removal_clears_rich_content_and_prevents_editing_or_reactions(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("direct", [False, True])
-def test_edit_waiting_on_staff_removal_cannot_restore_content(settings, direct):
+def test_edit_waiting_on_permanent_removal_cannot_restore_content(settings, direct):
     settings.CHAT_GUEST_ACCESS = False
     author = get_user_model().objects.create_user(username="racing-author")
     if direct:

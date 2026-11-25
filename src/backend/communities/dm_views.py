@@ -37,6 +37,7 @@ from .message_views import (
     upload_fields,
 )
 from .models import (
+    VISIBLE_MESSAGES,
     Community,
     ConversationParticipant,
     ConversationPreference,
@@ -63,7 +64,7 @@ def person_key(request: Request) -> str | None:
 def unread_counts(key: str, ids: list[int]) -> dict[int, int]:
     state = RoomMemberState.objects.filter(actor=key, conversation_id=OuterRef("conversation_id"))
     rows = (
-        DirectMessage.objects.filter(conversation_id__in=ids, deleted_at__isnull=True)
+        DirectMessage.objects.filter(VISIBLE_MESSAGES, conversation_id__in=ids)
         .exclude(sender_key=key)
         .annotate(cursor=Coalesce(Subquery(state.values("last_read")[:1]), Value(0)))
         .filter(pk__gt=F("cursor"))
@@ -115,8 +116,9 @@ def conversation_data(
 
 
 def direct_message_data(message: DirectMessage, key: str) -> dict:
+    unavailable_at = message.unavailable_at
     reactions = {}
-    if not message.deleted_at:
+    if not unavailable_at:
         for reaction in message.reactions.all():
             item = reactions.setdefault(
                 reaction.emoji, {"emoji": reaction.emoji, "count": 0, "me": False}
@@ -126,16 +128,17 @@ def direct_message_data(message: DirectMessage, key: str) -> dict:
     return {
         "id": message.pk,
         "author_name": message.author_name,
-        "content": message.content,
+        "content": "" if unavailable_at else message.content,
         "poll": poll_data(message, key),
-        "file_name": "" if message.deleted_at else message.file_name,
+        "file_name": "" if unavailable_at else message.file_name,
         "reply_to": message.reply_to_id,
         "thread_root": message.thread_root_id,
         "created_at": message.created_at,
         "edited_at": message.edited_at,
-        "deleted_at": message.deleted_at,
+        "deleted_at": unavailable_at,
+        "hidden_at": message.hidden_at,
         "reactions": list(reactions.values()),
-        "pinned_at": message.pinned_at,
+        "pinned_at": None if unavailable_at else message.pinned_at,
         "mine": message.sender_key == key,
     }
 
@@ -170,13 +173,16 @@ def start(request: Request, target_key: str, target_name: str) -> Response:
 
 
 class StartFromMessage(CommunityView):
+    @transaction.atomic
     def post(
         self, request: Request, community_id: int, channel_id: int, message_id: int
     ) -> Response:
         channel = channel_for(community_id, channel_id)
         member_role(request, channel)
         try:
-            message = Message.objects.get(pk=message_id, channel=channel, deleted_at__isnull=True)
+            message = Message.objects.select_for_update(of=("self",)).get(
+                VISIBLE_MESSAGES, pk=message_id, channel=channel
+            )
         except Message.DoesNotExist as exc:
             raise NotFound("Message not found.") from exc
         if message.author_id is not None:
@@ -438,11 +444,10 @@ class DirectMessages(CommunityView):
         parsed = NewMessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
         reply_id = parsed.validated_data.get("reply_to")
-        if (
-            reply_id
-            and not DirectMessage.objects.filter(
-                pk=reply_id, conversation=conversation, deleted_at__isnull=True
-            ).exists()
+        if reply_id and not (
+            DirectMessage.objects.filter(VISIBLE_MESSAGES, pk=reply_id, conversation=conversation)
+            .select_for_update(of=("self",))
+            .exists()
         ):
             raise NotFound("Reply target not found in this conversation.")
         message = DirectMessage.objects.create(
@@ -475,7 +480,7 @@ class DirectMessageDetail(CommunityView):
         conversation, key = conversation_for(request, conversation_id)
         try:
             message = DirectMessage.objects.select_for_update(of=("self",)).get(
-                pk=message_id, conversation=conversation, deleted_at__isnull=True
+                VISIBLE_MESSAGES, pk=message_id, conversation=conversation
             )
         except DirectMessage.DoesNotExist as exc:
             raise NotFound("Message not found.") from exc
@@ -513,10 +518,9 @@ class DirectMessageReport(CommunityView):
     def post(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, _ = conversation_for(request, conversation_id)
         message = get_object_or_404(
-            DirectMessage.objects.select_for_update(of=("self",)),
+            DirectMessage.objects.filter(VISIBLE_MESSAGES).select_for_update(of=("self",)),
             conversation=conversation,
             pk=message_id,
-            deleted_at__isnull=True,
         )
         variant, _, identity = message.sender_key.partition(":")
         author_user_id = None
@@ -560,7 +564,7 @@ class DirectPin(CommunityView):
         parsed = Input(data=request.data)
         parsed.is_valid(raise_exception=True)
         messages = DirectMessage.objects.filter(
-            conversation=conversation, pk=message_id, deleted_at__isnull=True
+            VISIBLE_MESSAGES, conversation=conversation, pk=message_id
         )
         if not messages.update(
             pinned_at=timezone.now() if parsed.validated_data["pinned"] else None
@@ -574,7 +578,7 @@ class DirectPins(CommunityView):
         conversation, key = conversation_for(request, conversation_id)
         messages = (
             DirectMessage.objects.filter(
-                conversation=conversation, pinned_at__isnull=False, deleted_at__isnull=True
+                VISIBLE_MESSAGES, conversation=conversation, pinned_at__isnull=False
             )
             .order_by("-pinned_at")
             .prefetch_related("reactions")[:50]
@@ -587,10 +591,9 @@ class DirectReactions(CommunityView):
     def put(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
         message = get_object_or_404(
-            DirectMessage.objects.select_for_update(of=("self",)),
+            DirectMessage.objects.filter(VISIBLE_MESSAGES).select_for_update(of=("self",)),
             conversation=conversation,
             pk=message_id,
-            deleted_at__isnull=True,
         )
 
         class Input(ReactionInput):

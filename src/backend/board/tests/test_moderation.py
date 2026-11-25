@@ -24,9 +24,12 @@ def moderator(*permissions):
     return client, user
 
 
-def action(client, model, name, *ids):
+def action(client, model, name, *ids, include_reviewed=False):
+    url = reverse(f"admin:board_{model}_changelist")
+    if include_reviewed:
+        url += "?review_state=all"
     response = client.post(
-        reverse(f"admin:board_{model}_changelist"),
+        url,
         {"action": name, "_selected_action": [str(pk) for pk in ids]},
     )
     assert response.status_code == 302
@@ -227,14 +230,14 @@ def test_report_action_requires_the_target_permission_and_keeps_evidence(guest_c
     owner.post(f"/board/posts/{post['id']}/reports", {"reason": "Original reason"})
     report = Report.objects.get()
     staff, user = moderator("board.view_report", "board.change_report")
-    action(staff, "report", "hide_remove_targets", report.pk)
+    action(staff, "report", "hide_targets", report.pk)
     report.refresh_from_db()
     assert report.reviewed_at is None
     assert owner.get(f"/board/posts/{post['id']}").status_code == 200
     user.user_permissions.add(
         Permission.objects.get(content_type__app_label="board", codename="change_post")
     )
-    action(staff, "report", "hide_remove_targets", report.pk)
+    action(staff, "report", "hide_targets", report.pk)
     report.refresh_from_db()
     assert report.reviewed_at is not None
     assert report.reviewed_by_id == user.pk
@@ -284,7 +287,11 @@ def test_report_only_staff_cannot_read_search_or_act_on_chat_evidence(kind):
     response = staff.get(detail)
     assert response.status_code == 200
     assert "Confidential chat evidence" in response.content.decode()
-    action(staff, "report", "hide_remove_targets", report.pk)
+    delete_permission = "delete_message" if kind == "channel_message" else "delete_directmessage"
+    user.user_permissions.add(
+        Permission.objects.get(content_type__app_label="communities", codename=delete_permission)
+    )
+    action(staff, "report", "hide_targets", report.pk)
     report.refresh_from_db()
     assert report.reviewed_at is None
 
@@ -292,13 +299,15 @@ def test_report_only_staff_cannot_read_search_or_act_on_chat_evidence(kind):
 def test_missing_report_target_can_be_resolved_without_erasing_evidence():
     report = evidence("post", 999999)
     staff, _ = moderator("board.view_report", "board.change_report", "board.change_post")
-    action(staff, "report", "hide_remove_targets", report.pk)
+    action(staff, "report", "hide_targets", report.pk)
     report.refresh_from_db()
     assert report.reviewed_at is not None
     assert report.target_body == "Original evidence"
 
 
-def test_report_actions_resolve_exact_models_and_use_domain_removal(account_client, spot):
+def test_report_actions_hide_the_exact_target_and_restore_only_authorized_chat(
+    account_client, spot
+):
     _, account = account_client()
     shared_id = 50001
     post = Post.objects.create(
@@ -357,30 +366,30 @@ def test_report_actions_resolve_exact_models_and_use_domain_removal(account_clie
         kind: evidence(kind, shared_id, body=f"Stored {kind} evidence")
         for kind in Report.TargetKind.values
     }
-    staff, _ = moderator(
+    staff, user = moderator(
         "board.view_report",
         "board.change_report",
         "board.view_chat_report",
         "board.change_post",
         "board.change_comment",
         "spots.change_review",
-        "communities.delete_message",
-        "communities.delete_directmessage",
+        "communities.change_message",
+        "communities.change_directmessage",
     )
-    action(staff, "report", "hide_remove_targets", reports["channel_message"].pk)
+    action(staff, "report", "hide_targets", reports["channel_message"].pk)
     message.refresh_from_db()
     direct.refresh_from_db()
     post.refresh_from_db()
     comment.refresh_from_db()
     review.refresh_from_db()
-    assert message.deleted_at is not None and message.content == ""
-    assert message.pinned_at is None and message.file_name == "" and message.file_bytes is None
-    assert message.mentions == [] and message.poll_id is None
-    assert not Poll.objects.filter(pk=poll.pk).exists()
-    assert direct.content == "DM body" and direct.deleted_at is None
+    assert message.hidden_at is not None and message.deleted_at is None
+    assert message.content == "Channel body" and message.pinned_at is not None
+    assert message.file_name == "private.txt" and message.file_bytes == b"private file"
+    assert message.mentions == ["guest:owner"] and message.poll_id == poll.pk
+    assert direct.content == "DM body" and direct.hidden_at is None
     assert post.hidden_at is None and comment.hidden_at is None and review.hidden_at is None
     for kind in ("post", "comment", "review", "direct_message"):
-        action(staff, "report", "hide_remove_targets", reports[kind].pk)
+        action(staff, "report", "hide_targets", reports[kind].pk)
     post.refresh_from_db()
     comment.refresh_from_db()
     review.refresh_from_db()
@@ -388,8 +397,35 @@ def test_report_actions_resolve_exact_models_and_use_domain_removal(account_clie
     assert post.hidden_at is not None and post.body == "Board body"
     assert comment.hidden_at is not None and comment.body == "Board comment"
     assert review.hidden_at is not None and review.body == "Review body"
-    assert direct.deleted_at is not None and direct.content == ""
-    assert direct.pinned_at is None and direct.file_bytes is None
+    assert direct.hidden_at is not None and direct.deleted_at is None
+    assert direct.content == "DM body" and direct.file_bytes == b"private"
+    channel_permission = Permission.objects.get(
+        content_type__app_label="communities", codename="change_message"
+    )
+    user.user_permissions.remove(channel_permission)
+    action(
+        staff,
+        "report",
+        "restore_chat_targets",
+        reports["channel_message"].pk,
+        reports["direct_message"].pk,
+        include_reviewed=True,
+    )
+    direct.refresh_from_db()
+    message.refresh_from_db()
+    assert direct.hidden_at is None and direct.pinned_at is not None
+    assert message.hidden_at is not None
+    user.user_permissions.add(channel_permission)
+    action(
+        staff,
+        "report",
+        "restore_chat_targets",
+        reports["channel_message"].pk,
+        include_reviewed=True,
+    )
+    message.refresh_from_db()
+    assert message.hidden_at is None and message.poll_id == poll.pk
+    assert message.content == "Channel body" and message.file_bytes == b"private file"
     assert Report.objects.count() == 5
     for kind, report in reports.items():
         report.refresh_from_db()

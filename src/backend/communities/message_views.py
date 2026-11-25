@@ -22,7 +22,7 @@ from board.reporting import file_report
 
 from .guest_names import guest_name
 from .mentions import targets
-from .models import Channel, Community, Message, Poll, Reaction
+from .models import VISIBLE_MESSAGES, Channel, Community, Message, Poll, Reaction
 from .moderation import remove_message, snapshot_author_kind
 from .permissions import role_for
 from .views import CommunityView, community_for, guest_id, viewer, visible_channels
@@ -60,11 +60,10 @@ class NewMessageInput(MessageInput):
 
 def thread_root(messages, data):
     root_id = data.get("thread")
-    if (
-        root_id
-        and not messages.filter(
-            pk=root_id, thread_root__isnull=True, deleted_at__isnull=True
-        ).exists()
+    if root_id and not (
+        messages.filter(VISIBLE_MESSAGES, pk=root_id, thread_root__isnull=True)
+        .select_for_update(of=("self",))
+        .exists()
     ):
         raise NotFound("Thread starter unavailable.")
     return root_id
@@ -80,7 +79,7 @@ def poll_fields(data):
 
 
 def poll_data(message, key):
-    if not message.poll_id or message.deleted_at:
+    if message.unavailable_at or not message.poll_id:
         return None
     counts = [0] * len(message.poll.options)
     mine = None
@@ -92,10 +91,20 @@ def poll_data(message, key):
 
 
 def download(message):
-    if message.deleted_at or not message.file_name:
+    attachment = (
+        type(message)
+        .objects.filter(VISIBLE_MESSAGES, pk=message.pk)
+        .exclude(file_name="")
+        .values("file_name", "file_bytes")
+        .first()
+    )
+    if attachment is None:
         raise NotFound("Attachment unavailable.")
     return Response(
-        {"name": message.file_name, "data": base64.b64encode(message.file_bytes).decode("ascii")}
+        {
+            "name": attachment["file_name"],
+            "data": base64.b64encode(attachment["file_bytes"]).decode("ascii"),
+        }
     )
 
 
@@ -158,36 +167,40 @@ def is_author(request: Request, message: Message) -> bool:
 
 def message_data(request: Request, message: Message, role: str) -> dict:
     identity = guest_id(request)
+    unavailable_at = message.unavailable_at
     reactions = {}
-    for reaction in message.reactions.all():
-        entry = reactions.setdefault(
-            reaction.emoji, {"emoji": reaction.emoji, "count": 0, "me": False}
-        )
-        entry["count"] += 1
-        if (
-            reaction.user_id == request.user.pk
-            if authenticated(request)
-            else bool(identity and reaction.guest_id == identity)
-        ):
-            entry["me"] = True
+    if not unavailable_at:
+        for reaction in message.reactions.all():
+            entry = reactions.setdefault(
+                reaction.emoji, {"emoji": reaction.emoji, "count": 0, "me": False}
+            )
+            entry["count"] += 1
+            if (
+                reaction.user_id == request.user.pk
+                if authenticated(request)
+                else bool(identity and reaction.guest_id == identity)
+            ):
+                entry["me"] = True
     return {
         "id": message.pk,
         "channel_id": message.channel_id,
         "thread_root": message.thread_root_id,
         "author_name": message.author_name,
-        "content": message.content,
+        "content": "" if unavailable_at else message.content,
         "poll": poll_data(
             message, f"u:{request.user.pk}" if authenticated(request) else f"g:{identity}"
         ),
-        "file_name": "" if message.deleted_at else message.file_name,
+        "file_name": "" if unavailable_at else message.file_name,
         "reply_to": message.reply_to_id,
         "created_at": message.created_at,
         "edited_at": message.edited_at,
-        "deleted_at": message.deleted_at,
-        "pinned_at": message.pinned_at,
+        "deleted_at": unavailable_at,
+        "hidden_at": message.hidden_at,
+        "pinned_at": None if unavailable_at else message.pinned_at,
         "reactions": list(reactions.values()),
         "mine": is_author(request, message),
-        "can_delete": is_author(request, message) or role in {"owner", "moderator"},
+        "can_delete": not message.hidden_at
+        and (is_author(request, message) or role in {"owner", "moderator"}),
     }
 
 
@@ -239,11 +252,10 @@ class Messages(CommunityView):
         parsed = NewMessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
         reply_id = parsed.validated_data.get("reply_to")
-        if (
-            reply_id
-            and not Message.objects.filter(
-                pk=reply_id, channel=channel, deleted_at__isnull=True
-            ).exists()
+        if reply_id and not (
+            Message.objects.filter(VISIBLE_MESSAGES, pk=reply_id, channel=channel)
+            .select_for_update(of=("self",))
+            .exists()
         ):
             raise NotFound("Reply target not found in this channel.")
         if channel.slowmode_seconds and role == "member":
@@ -292,7 +304,7 @@ class MessageDetail(CommunityView):
         message = get_object_or_404(
             Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
         )
-        if message.deleted_at:
+        if message.unavailable_at:
             raise NotFound("Message not found.")
         if not is_author(request, message):
             raise PermissionDenied("Only the author can edit this message.")
@@ -331,10 +343,9 @@ class MessageReport(CommunityView):
         channel = channel_for(community_id, channel_id)
         member_role(request, channel)
         message = get_object_or_404(
-            Message.objects.select_for_update(of=("self",)),
+            Message.objects.filter(VISIBLE_MESSAGES).select_for_update(of=("self",)),
             channel=channel,
             pk=message_id,
-            deleted_at__isnull=True,
         )
         return file_report(
             request,
@@ -370,7 +381,7 @@ class MessagePin(CommunityView):
         message = get_object_or_404(
             Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
         )
-        if message.deleted_at:
+        if message.unavailable_at:
             raise NotFound("Message not found.")
         Message.objects.filter(pk=message.pk).update(pinned_at=timezone.now() if pinned else None)
         message.refresh_from_db(fields=["pinned_at"])
@@ -382,9 +393,7 @@ class Pins(CommunityView):
         channel = channel_for(community_id, channel_id)
         role = member_role(request, channel)
         messages = (
-            Message.objects.filter(
-                channel=channel, pinned_at__isnull=False, deleted_at__isnull=True
-            )
+            Message.objects.filter(VISIBLE_MESSAGES, channel=channel, pinned_at__isnull=False)
             .order_by("-pinned_at")
             .prefetch_related("reactions")[:50]
         )
@@ -401,7 +410,7 @@ class MessageReactions(CommunityView):
         message = get_object_or_404(
             Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
         )
-        if message.deleted_at:
+        if message.unavailable_at:
             raise NotFound("Message not found.")
         parsed = ReactionInput(data=request.data)
         parsed.is_valid(raise_exception=True)
@@ -417,12 +426,17 @@ class MessageReactions(CommunityView):
         message = Message.objects.prefetch_related("reactions").get(pk=message.pk)
         return Response(message_data(request, message, role))
 
+    @transaction.atomic
     def delete(
         self, request: Request, community_id: int, channel_id: int, message_id: int, emoji: str
     ) -> Response:
         channel = channel_for(community_id, channel_id)
         role = member_role(request, channel)
-        message = message_for(channel, message_id)
+        message = get_object_or_404(
+            Message.objects.select_for_update(of=("self",)), pk=message_id, channel=channel
+        )
+        if message.unavailable_at:
+            raise NotFound("Message not found.")
         actor = (
             {"user": request.user} if authenticated(request) else {"guest_id": guest_id(request)}
         )
@@ -458,7 +472,7 @@ def search_messages(messages, params):
     filters = parsed.validated_data
     if not filters:
         raise serializers.ValidationError("Enter a keyword, sender or date.")
-    found = messages.filter(deleted_at__isnull=True)
+    found = messages.filter(VISIBLE_MESSAGES)
     if "q" in filters:
         found = found.annotate(search=SearchVector("content", config="english")).filter(
             search=SearchQuery(filters["q"], config="english", search_type="websearch")

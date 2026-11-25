@@ -90,10 +90,16 @@ Only active staff with report permission can view evidence. Chat evidence also r
 `board.view_chat_report`. Evidence stays read-only and survives edits or removal of the target.
 
 To close a report without changing the content, run **Mark selected reports reviewed**. To act on
-the target, run **Hide/remove reported content and mark reviewed**. That action requires change
-permission for the target post, comment, or review, or delete permission for the target message.
-Hidden posts, comments, and reviews can be restored from their own admin lists. Removed messages
-leave an empty placeholder and cannot be restored.
+the target, run **Hide reported content and mark reviewed**. The action requires change permission
+for the target. For channel messages and DMs, grant `communities.change_message` and
+`communities.change_directmessage` respectively. Delete permissions do not grant these actions.
+
+Hidden messages show a placeholder to participants and do not appear in search, pins, or
+notifications. Participants cannot download their attachments while they are hidden. To restore
+a message, filter the report queue to **Reviewed**, select its report, and run **Restore reported
+messages**. Restoration preserves the original text and attachments. The queue cannot purge a
+message or restore a message deleted through the chat API. Restore posts, comments, and reviews
+from their own admin lists.
 
 To highlight a FAQ, open **Board > Posts** and run **Pin selected posts**. Use **Unpin selected
 posts** to remove the pin. Hiding a post or changing its content removes the pin.

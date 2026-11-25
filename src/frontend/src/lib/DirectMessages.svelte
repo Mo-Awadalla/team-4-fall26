@@ -106,6 +106,7 @@
 		try {
 			pins = (await communityRequest<{ items: DirectMessage[] }>(`/dms/${conversation.id}/pins`))
 				.items;
+			reconcileSelections(messages.filter((message) => message.deleted_at));
 		} catch (e) {
 			error = problem(e);
 		}
@@ -123,7 +124,10 @@
 			error = problem(e);
 		}
 	}
-	let matches = $state<Pick<DirectMessage, 'id' | 'author_name' | 'content'>[]>([]);
+	let matches = $state<
+		(Pick<DirectMessage, 'id' | 'author_name' | 'content'> &
+			Partial<Pick<DirectMessage, 'deleted_at' | 'hidden_at'>>)[]
+	>([]);
 	let hasOlder = $state(false);
 	let content = $state('');
 	let replyTo = $state<DirectMessage | null>(null);
@@ -131,7 +135,9 @@
 	let draft = $state('');
 	let error = $state('');
 	let files = $state<FileList>();
-	let thread = $state<{ id: number; content: string } | null>(null);
+	let thread = $state<Pick<DirectMessage, 'id' | 'content' | 'deleted_at' | 'hidden_at'> | null>(
+		null
+	);
 	let lastRead = $state(0);
 	let autoRead = true;
 	let marking = false;
@@ -181,12 +187,26 @@
 	const problem = (cause: unknown) =>
 		cause instanceof Error ? cause.message : 'Something went wrong.';
 
+	function reconcileSelections(updates: DirectMessage[]) {
+		if (!updates.length) return;
+		const refreshed = new Map(updates.map((message) => [message.id, message]));
+		if (replyTo) replyTo = refreshed.get(replyTo.id) ?? replyTo;
+		if (thread) thread = refreshed.get(thread.id) ?? thread;
+		if (editingId !== null && refreshed.get(editingId)?.deleted_at) {
+			editingId = null;
+			draft = '';
+		}
+		matches = matches.map((item) => refreshed.get(item.id) ?? item);
+		pins = pins.map((item) => refreshed.get(item.id) ?? item);
+	}
+
 	async function load() {
 		const current = ++generation;
 		try {
 			const page = await communityRequest<{ items: DirectMessage[]; has_more: boolean }>(base());
 			if (current !== generation) return;
 			messages = page.items;
+			reconcileSelections(page.items);
 			cursor = page.items.at(-1)?.id ?? 0;
 			hasOlder = page.has_more;
 			error = '';
@@ -218,6 +238,7 @@
 			const merged = mergeMessages(messages, page.updates);
 			hasOlder ||= merged.length > 250;
 			messages = merged.slice(-250);
+			reconcileSelections(page.updates);
 			await tick();
 			if (current === generation && shouldFollow) {
 				bottom();
@@ -243,6 +264,7 @@
 				`${base()}?before=${messages[0].id}`
 			);
 			messages = [...page.items, ...messages];
+			reconcileSelections(page.items);
 			hasOlder = page.has_more;
 			await tick();
 			scroller.scrollTop += scroller.scrollHeight - oldHeight;
@@ -370,7 +392,11 @@
 	{#if panel === 'pins'}<section class="dm-panel">
 			<h3>Pinned messages</h3>
 			{#each pins as item (item.id)}<p>
-					<strong>{item.author_name}</strong> · {item.content}
+					<strong>{item.author_name}</strong> · {item.deleted_at
+						? item.hidden_at
+							? 'Message hidden by staff'
+							: 'Message deleted'
+						: item.content}
 				</p>{:else}<p>No pinned messages yet.</p>{/each}
 		</section>
 	{:else if panel === 'search'}<section class="dm-panel">
@@ -379,11 +405,16 @@
 				url={base() + '/search'}
 				onresults={(items) => {
 					matches = items;
+					reconcileSelections(messages.filter((message) => message.deleted_at));
 					searched = true;
 				}}
 				onerror={(s) => (error = s)}
 			/>{#each matches as item (item.id)}<p>
-					<strong>{item.author_name}</strong> · {item.content}
+					<strong>{item.author_name}</strong> · {item.deleted_at
+						? item.hidden_at
+							? 'Message hidden by staff'
+							: 'Message deleted'
+						: item.content}
 				</p>{:else}{#if searched}<p>No matching messages.</p>{/if}{/each}
 		</section>{/if}
 	{#if thread}{#key thread.id}<ChatThread
@@ -445,17 +476,19 @@
 						class:arriving={arriving.has(message.id)}
 						class:deleted={!!message.deleted_at}
 					>
-						{#if message.reply_to}<div class="reply-preview">
-								<span
-									>Replying to {messages.find((item) => item.id === message.reply_to)
-										?.author_name ?? 'an earlier message'}</span
-								>
+						{#if message.reply_to}
+							{@const original = messages.find((item) => item.id === message.reply_to)}
+							<div class="reply-preview">
+								<span>Replying to {original?.author_name ?? 'an earlier message'}</span>
 								<p>
-									{messages.find((item) => item.id === message.reply_to)?.content ??
-										'Earlier message'}
+									{original?.deleted_at
+										? original.hidden_at
+											? 'Message hidden by staff'
+											: 'Message deleted'
+										: (original?.content ?? 'Earlier message')}
 								</p>
 							</div>{/if}
-						{#if editingId === message.id}
+						{#if !message.deleted_at && editingId === message.id}
 							<form
 								class="edit"
 								onsubmit={(event) => {
@@ -472,7 +505,9 @@
 									>
 								</div>
 							</form>
-						{:else if message.deleted_at}<span>Message deleted</span>
+						{:else if message.deleted_at}<span
+								>{message.hidden_at ? 'Message hidden by staff' : 'Message deleted'}</span
+							>
 						{:else}
 							{#if message.poll}<div class="rich-content">
 									<Ballot
@@ -510,8 +545,8 @@
 				{#if !grouped(message, messages[index + 1]) || message.edited_at || message.pinned_at}<div
 						class="message-meta"
 					>
-						{#if message.pinned_at}<Pin size={11} /><span>Pinned</span>{/if}<time
-							datetime={message.created_at}>{timeLabel(message.created_at)}</time
+						{#if !message.deleted_at && message.pinned_at}<Pin size={11} /><span>Pinned</span
+							>{/if}<time datetime={message.created_at}>{timeLabel(message.created_at)}</time
 						>{#if message.edited_at}<span>Edited</span>{/if}
 					</div>{/if}
 			</article>
@@ -531,7 +566,13 @@
 	{#if replyTo}<div class="replying">
 			<div>
 				<strong>Replying to {replyTo.author_name}</strong>
-				<p>{replyTo.content}</p>
+				<p>
+					{replyTo.deleted_at
+						? replyTo.hidden_at
+							? 'Message hidden by staff'
+							: 'Message deleted'
+						: replyTo.content}
+				</p>
 			</div>
 			<button class={chatControls.icon} aria-label="Cancel reply" onclick={() => (replyTo = null)}
 				><X size={16} /></button

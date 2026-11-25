@@ -14,12 +14,12 @@
 		privateConversation = false
 	}: {
 		url: string;
-		root: { id: number; content: string };
+		root: { id: number; content: string; deleted_at?: string | null; hidden_at?: string | null };
 		onclose: () => void;
 		privateConversation?: boolean;
 	} = $props();
 	type Reply = DirectMessage & { can_delete?: boolean };
-	let starter = $state<Reply | null>(null);
+	let shownRoot = $derived(root);
 	let editing = $state<number | null>(null),
 		draft = $state('');
 	async function change(item: Reply, method: 'PATCH' | 'DELETE') {
@@ -44,7 +44,7 @@
 		more = $state(false);
 	async function load(older = false) {
 		try {
-			starter = await communityRequest<Reply>(url + '/' + root.id);
+			shownRoot = await communityRequest<Reply>(url + '/' + root.id);
 			const page = await communityRequest<{ items: Reply[]; has_more: boolean }>(
 				url + '?thread=' + root.id + (older && items.length ? '&before=' + items[0].id : '')
 			);
@@ -56,6 +56,10 @@
 				const kept = first ? items.filter((i) => i.id < first) : [];
 				items = mergeMessages(kept, page.items);
 				if (!kept.length) more = page.has_more;
+			}
+			if (items.some((item) => item.id === editing && item.deleted_at)) {
+				editing = null;
+				draft = '';
 			}
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Cannot load thread';
@@ -88,9 +92,13 @@
 		<strong>Thread</strong><Button variant="ghost" size="sm" onclick={onclose}>Close</Button>
 	</header>
 	<MessageBody
-		content={starter?.deleted_at ? 'Message deleted' : (starter?.content ?? root.content)}
+		content={shownRoot.deleted_at
+			? shownRoot.hidden_at
+				? 'Message hidden by staff'
+				: 'Message deleted'
+			: shownRoot.content}
 	/>
-	{#if !starter?.deleted_at}
+	{#if !shownRoot.deleted_at}
 		<ContentReport
 			target="message"
 			limit={2000}
@@ -105,7 +113,7 @@
 			>Earlier replies</Button
 		>{/if}
 	{#each items as item (item.id)}<p><strong>{item.author_name}</strong></p>
-		{#if editing === item.id}<form
+		{#if !item.deleted_at && editing === item.id}<form
 				onsubmit={(e) => {
 					e.preventDefault();
 					void change(item, 'PATCH');
@@ -120,7 +128,13 @@
 					>Cancel</Button
 				>
 			</form>
-		{:else}<MessageBody content={item.deleted_at ? 'Message deleted' : item.content} />{/if}
+		{:else}<MessageBody
+				content={item.deleted_at
+					? item.hidden_at
+						? 'Message hidden by staff'
+						: 'Message deleted'
+					: item.content}
+			/>{/if}
 		{#if !item.deleted_at}<MessageLink id={item.id} />{#if item.mine}<Button
 					variant="ghost"
 					size="sm"

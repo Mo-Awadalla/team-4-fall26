@@ -11,16 +11,25 @@ Student profiles work the same way, for the same reason: the usernames are not k
 Apply the review reply migration before serving the updated review API. Publish the frontend after the migrated API is ready.
 
 For moderation, apply `accounts.0004_account_activity_permission`,
-`board.0003_moderation_verification`, and `spots.0016_moderation_verification` before serving the
-new API. These migrations leave database defaults in place so the previous API can still insert
-posts and listings. Run the migrations from the updated management package before switching the
-serving package. If you cannot update them separately, use a maintenance window. Publish the
-frontend after the new API is ready.
+`board.0003_moderation_verification`, `spots.0016_moderation_verification`, and
+`communities.0023_reversible_message_hiding` before serving the new API. Update the management
+package and run its migrations first. If you cannot switch the packages separately, use a
+maintenance window. The additive migrations preserve writes from the previous API, but not its
+moderation behavior.
 
-Before accepting listing submissions, enable Django admin with Terraform's `django_enable_admin`
-setting and provision an authorized reviewer. Otherwise, new or edited listings stay pending with
-no staff access to approve them. Use the [staff permissions](board.md#reports-and-staff-access)
-and [listing approval steps](api.md#managing-listings) to check the setup.
+### Verify the moderation rollout
+
+Keep listing submissions closed until a reviewer confirms the deployed workflow:
+
+1. Enable Django admin with Terraform's `django_enable_admin` setting. Give an active staff account
+   `spots.view_studyspot` and `spots.change_studyspot`. Do not use a superuser for this check.
+2. Submit a test business listing. Confirm the owner sees **Pending approval** and an anonymous
+   reader cannot find the listing in search or open its detail URL.
+3. Sign in to Django admin as the reviewer and follow the [listing approval steps](api.md#managing-listings).
+   Confirm the listing appears in search and opens publicly after approval.
+4. Publish the frontend and open listing submissions only after those checks pass.
+
+Use the [staff permissions](board.md#reports-and-staff-access) to provision chat moderators separately.
 
 | Part | How it is served | Driven by |
 |---|---|---|
@@ -105,6 +114,12 @@ The additive `accounts.0002` migration depends on `accounts.0001` and `spots.001
 Choose an application revision compatible with the applied schema. Preserve the feature-aware management package when rolling back the API. Do not replace it with an older management package as part of the rollback. Republish the frontend from the chosen application revision with `just aws-frontend`.
 
 Leave the additive favourites and review reply migrations applied during an application rollback. Reversing them deletes saved data. Reloading an older snapshot can also remove associated data when the snapshot omits imported spot IDs.
+
+Do not roll back to an API that ignores moderation state. An older API can expose pending listings,
+hidden posts, reviews, or chat messages, or accept requests from suspended accounts. Fix forward by
+default. If you must roll back, use a build that enforces all current visibility and suspension
+rules, or take the affected routes offline until a safe build is ready. Leave the moderation
+migrations applied.
 
 After replies have been written, keep a backend that knows the reply model on listing deletion requests. Older backend code does not include replies in Django's deletion cascade.
 

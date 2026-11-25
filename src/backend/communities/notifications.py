@@ -7,7 +7,14 @@ from rest_framework.response import Response
 
 from .dm_views import person_key, visible_conversations
 from .message_views import authenticated, author_name
-from .models import DirectMessage, GuestMembership, Membership, Message, RoomMemberState
+from .models import (
+    VISIBLE_MESSAGES,
+    DirectMessage,
+    GuestMembership,
+    Membership,
+    Message,
+    RoomMemberState,
+)
 from .views import CommunityView, guest_id
 
 
@@ -18,7 +25,7 @@ def unread(messages, key, room_field, mentioned):
             cursor=Coalesce(state.values("last_read")[:1], Value(0)),
             mode=Coalesce(state.values("alerts")[:1], Value("all")),
         )
-        .filter(pk__gt=F("cursor"), deleted_at__isnull=True)
+        .filter(VISIBLE_MESSAGES, pk__gt=F("cursor"))
         .filter(Q(mode="all") | (Q(mode="mentions") & mentioned))
         .order_by("-created_at", "-pk")
     )

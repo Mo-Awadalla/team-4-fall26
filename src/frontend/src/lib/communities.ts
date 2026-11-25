@@ -36,6 +36,7 @@ export type Message = {
 	created_at: string;
 	edited_at: string | null;
 	deleted_at: string | null;
+	hidden_at?: string | null;
 	pinned_at: string | null;
 	reactions: { emoji: string; count: number; me: boolean }[];
 	mine: boolean;
@@ -85,6 +86,7 @@ export type DirectMessage = {
 	created_at: string;
 	edited_at: string | null;
 	deleted_at: string | null;
+	hidden_at?: string | null;
 	mine: boolean;
 };
 

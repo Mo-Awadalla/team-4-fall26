@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import NotFound
 
 from accounts.models import Account, AccountType
 
@@ -21,10 +22,12 @@ def remove_message(message: Message | DirectMessage) -> None:
     locked = (
         messages.select_related(None)
         .prefetch_related(None)
-        .only("deleted_at", "poll")
+        .only("deleted_at", "hidden_at", "poll")
         .select_for_update(of=("self",))
         .get()
     )
+    if locked.hidden_at:
+        raise NotFound("Message unavailable.")
     messages.update(
         content="",
         deleted_at=locked.deleted_at or timezone.now(),
