@@ -150,6 +150,9 @@ class ReportAdmin(admin.ModelAdmin):
                 Report.objects.filter(pk=report.pk, reviewed_at__isnull=True).update(
                     reviewed_at=timezone.now(), reviewed_by=request.user
                 )
+        self.warn_denied(request, denied)
+
+    def warn_denied(self, request, denied):
         if denied:
             self.message_user(
                 request,
@@ -180,12 +183,18 @@ class ReportAdmin(admin.ModelAdmin):
 
     @admin.action(description="Restore reported messages", permissions=["change"])
     def restore_chat_targets(self, request, queryset):
-        restored = 0
+        restored = denied = 0
         for report in queryset:
-            if report.target_kind in self.chat_targets and self.can_moderate(request, report):
-                restored += (
-                    self.chat_target(report).filter(hidden_at__isnull=False).update(hidden_at=None)
-                )
+            if report.target_kind not in self.chat_targets:
+                continue
+            if not self.can_moderate(request, report):
+                denied += 1
+                continue
+            with transaction.atomic():
+                if self.chat_target(report).filter(hidden_at__isnull=False).update(hidden_at=None):
+                    self.log_change(request, report, "Restored the reported message.")
+                    restored += 1
+        self.warn_denied(request, denied)
         self.message_user(request, f"Restored {restored} hidden message(s).")
 
     @admin.action(description="Mark selected reports reviewed", permissions=["change"])

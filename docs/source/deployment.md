@@ -29,7 +29,10 @@ Keep listing submissions closed until a reviewer confirms the deployed workflow:
    Confirm the listing appears in search and opens publicly after approval.
 4. Publish the frontend and open listing submissions only after those checks pass.
 
-Use the [staff permissions](board.md#reports-and-staff-access) to provision chat moderators separately.
+Before enabling chat moderation, grant `communities.change_message` and
+`communities.change_directmessage` as appropriate. Existing delete permissions do not grant
+Hide or Restore. Use the [staff permissions](board.md#reports-and-staff-access) to provision a
+non-superuser chat moderator, then confirm that account can hide and restore a test message.
 
 | Part | How it is served | Driven by |
 |---|---|---|

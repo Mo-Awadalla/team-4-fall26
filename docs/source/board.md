@@ -97,9 +97,10 @@ for the target. For channel messages and DMs, grant `communities.change_message`
 Hidden messages show a placeholder to participants and do not appear in search, pins, or
 notifications. Participants cannot download their attachments while they are hidden. To restore
 a message, filter the report queue to **Reviewed**, select its report, and run **Restore reported
-messages**. Restoration preserves the original text and attachments. The queue cannot purge a
-message or restore a message deleted through the chat API. Restore posts, comments, and reviews
-from their own admin lists.
+messages**. Restoration preserves the original text and attachments. Use **History** on the
+report to see who restored the message and when. The queue cannot purge a message or restore
+a message deleted through the chat API. Restore posts, comments, and reviews from their own
+admin lists.
 
 To highlight a FAQ, open **Board > Posts** and run **Pin selected posts**. Use **Unpin selected
 posts** to remove the pin. Hiding a post or changing its content removes the pin.

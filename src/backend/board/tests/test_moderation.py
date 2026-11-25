@@ -33,6 +33,7 @@ def action(client, model, name, *ids, include_reviewed=False):
         {"action": name, "_selected_action": [str(pk) for pk in ids]},
     )
     assert response.status_code == 302
+    return response
 
 
 def evidence(kind, target_id, *, body="Original evidence", **fields):
@@ -403,7 +404,7 @@ def test_report_actions_hide_the_exact_target_and_restore_only_authorized_chat(
         content_type__app_label="communities", codename="change_message"
     )
     user.user_permissions.remove(channel_permission)
-    action(
+    response = action(
         staff,
         "report",
         "restore_chat_targets",
@@ -411,6 +412,15 @@ def test_report_actions_hide_the_exact_target_and_restore_only_authorized_chat(
         reports["direct_message"].pk,
         include_reviewed=True,
     )
+    notice = staff.get(response["Location"])
+    assert b"Skipped 1 report(s) without permission" in notice.content
+    assert b"Restored 1 hidden message(s)." in notice.content
+    history = staff.get(reverse("admin:board_report_history", args=[reports["direct_message"].pk]))
+    [(actor, detail)] = [
+        (entry.user_id, entry.get_change_message()) for entry in history.context["action_list"]
+    ]
+    assert actor == user.pk
+    assert detail == "Restored the reported message."
     direct.refresh_from_db()
     message.refresh_from_db()
     assert direct.hidden_at is None and direct.pinned_at is not None
