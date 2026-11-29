@@ -15,6 +15,13 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 
 
+def parse_object(text: str) -> dict[str, object]:
+    value = json.loads(text)
+    if not isinstance(value, dict):
+        raise ValueError("Expected a JSON object.")
+    return value
+
+
 def main(function_name: str) -> None:
     if not function_name or not sys.stdin.isatty():
         raise SystemExit("Run this command in a terminal with an initialized Terraform deployment.")
@@ -68,14 +75,31 @@ def main(function_name: str) -> None:
             text=True,
             check=False,
         )
-        if result.returncode or json.loads(result.stdout).get("FunctionError"):
-            raise SystemExit("The management Lambda invocation failed. No success was confirmed.")
-        response = json.loads(response_path.read_text(encoding="utf-8"))
+        unconfirmed = "The management Lambda invocation failed. No success was confirmed."
+        if result.returncode:
+            raise SystemExit(unconfirmed)
+        try:
+            invocation = parse_object(result.stdout)
+            if invocation.get("StatusCode") != 200 or "FunctionError" in invocation:
+                raise SystemExit(unconfirmed)
+            response = parse_object(response_path.read_text(encoding="utf-8"))
+            status = response.get("statusCode")
+            if type(status) is not int:
+                raise ValueError("Expected a numeric Lambda response status.")
+            if status != 201:
+                raise SystemExit(
+                    f"Administrator bootstrap did not create an account (status {status})."
+                )
+            body = response.get("body")
+            if not isinstance(body, str):
+                raise ValueError("Expected an encoded Lambda response body.")
+            output = parse_object(body).get("output")
+            if not isinstance(output, str) or not output:
+                raise ValueError("Expected a confirmation message.")
+        except (OSError, ValueError):
+            raise SystemExit(unconfirmed) from None
 
-    status = response.get("statusCode")
-    if status != 201:
-        raise SystemExit(f"Administrator bootstrap did not create an account (status {status}).")
-    print(json.loads(response["body"])["output"])
+    print(output)
 
 
 if __name__ == "__main__":

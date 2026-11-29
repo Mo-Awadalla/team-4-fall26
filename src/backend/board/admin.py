@@ -199,6 +199,15 @@ class ReportAdmin(admin.ModelAdmin):
 
     @admin.action(description="Mark selected reports reviewed", permissions=["change"])
     def mark_reviewed(self, request, queryset):
-        queryset.filter(reviewed_at__isnull=True).update(
+        pending = queryset.filter(reviewed_at__isnull=True)
+        allowed_ids = []
+        denied = 0
+        for report in pending.only("target_kind").iterator():
+            if self.can_moderate(request, report):
+                allowed_ids.append(report.pk)
+            else:
+                denied += 1
+        pending.filter(pk__in=allowed_ids).update(
             reviewed_at=timezone.now(), reviewed_by=request.user
         )
+        self.warn_denied(request, denied)

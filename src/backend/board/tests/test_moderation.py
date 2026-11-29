@@ -297,6 +297,25 @@ def test_report_only_staff_cannot_read_search_or_act_on_chat_evidence(kind):
     assert report.reviewed_at is None
 
 
+@pytest.mark.parametrize("kind", ["review", "channel_message", "direct_message"])
+def test_mark_reviewed_keeps_reports_without_target_permission_pending(kind):
+    allowed = evidence("post", 101)
+    denied = evidence(kind, 102)
+    staff, user = moderator(
+        "board.view_report", "board.change_report", "board.view_chat_report", "board.change_post"
+    )
+    response = action(staff, "report", "mark_reviewed", allowed.pk, denied.pk)
+
+    allowed.refresh_from_db()
+    denied.refresh_from_db()
+    assert allowed.reviewed_at is not None and allowed.reviewed_by_id == user.pk
+    assert denied.reviewed_at is None and denied.reviewed_by_id is None
+    queue = staff.get(response["Location"]).content.decode()
+    assert "Skipped 1 report(s) without permission" in queue
+    assert reverse("admin:board_report_change", args=[denied.pk]) in queue
+    assert reverse("admin:board_report_change", args=[allowed.pk]) not in queue
+
+
 def test_missing_report_target_can_be_resolved_without_erasing_evidence():
     report = evidence("post", 999999)
     staff, _ = moderator("board.view_report", "board.change_report", "board.change_post")

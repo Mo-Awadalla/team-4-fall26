@@ -10,12 +10,29 @@ Student profiles work the same way, for the same reason: the usernames are not k
 
 Apply the review reply migration before serving the updated review API. Publish the frontend after the migrated API is ready.
 
-For moderation, apply `accounts.0004_account_activity_permission`,
-`board.0003_moderation_verification`, `spots.0016_moderation_verification`, and
-`communities.0023_reversible_message_hiding` before serving the new API. Update the management
-package and run its migrations first. If you cannot switch the packages separately, use a
-maintenance window. The additive migrations preserve writes from the previous API, but not its
-moderation behavior.
+### Deploy moderation to an existing environment
+
+Apply `accounts.0004_account_activity_permission`, `board.0003_moderation_verification`,
+`spots.0016_moderation_verification`, and `communities.0023_reversible_message_hiding` before
+serving the new API. Both Lambda functions use the same archive. A full Terraform apply updates
+the API as well as the management function.
+
+1. Run `just aws-build`. Plan and apply the management function only. Confirm the plan does not
+   update the API function.
+
+   ```shell
+   terraform -chdir=infra/terraform plan -target=aws_lambda_function.manage
+   terraform -chdir=infra/terraform apply -target=aws_lambda_function.manage
+   ```
+
+2. Run `just aws-migrate`. Stop if the invocation reports `FunctionError` or if the management
+   response does not contain `"statusCode": 200`. A successful AWS invocation alone does not
+   confirm that Django applied the migrations.
+3. Run `just aws-plan` and `just aws-apply` to update the API. Then verify moderation with the
+   checks below before running `just aws-frontend`.
+
+If you cannot update the management function separately, take the affected routes offline before
+applying the new packages. Keep them offline until migrations and API verification pass.
 
 ### Verify the moderation rollout
 
@@ -39,9 +56,12 @@ non-superuser chat moderator, then confirm that account can hide and restore a t
 
 ### Create the first administrator
 
-Use this procedure only if the deployed database has no Django superuser. Use the same checkout
-that built the deployed management Lambda. Apply the migrations first. Before enabling bootstrap,
-restrict `lambda:InvokeFunction` on the management function to the deployment operator.
+Use this procedure only if the deployed database has no Django superuser. Run the recipe from
+the checkout that built the deployed management Lambda. The recipe uses the locked Django
+version, and the Lambda accepts only its own PBKDF2 iteration count. If bootstrap returns `400`
+for a hash produced by the recipe, check that the local and deployed backend revisions match.
+Apply the migrations first. Before enabling bootstrap, restrict `lambda:InvokeFunction` on the
+management function to the deployment operator.
 
 1. Enable bootstrap on the management function only:
 
@@ -116,7 +136,9 @@ just aws-frontend
 just aws-verify
 ```
 
-Redeploying later is `just aws-build` and `just aws-apply` for the backend, or `just aws-frontend` alone for the frontend. Ship additive, schema-compatible backend code, apply its migrations with `just aws-migrate`, and then publish frontend controls that require them. `just aws-plan` previews a change without applying it.
+For a frontend-only redeploy, run `just aws-frontend`. For a backend update that must migrate
+before serving traffic, follow [Deploy moderation to an existing environment](#deploy-moderation-to-an-existing-environment).
+For other backend updates, run `just aws-build`, `just aws-plan`, and `just aws-apply`.
 
 `infra/README.md` is the source of truth for this target and is not duplicated here. Read it before the first apply: it covers what the stack costs and which lever reduces it, the AWS credentials the Terraform needs, why there is no NAT gateway, how the database password reaches the function, why Terraform state has to move off a laptop before anyone else touches the stack, and the three account constraints the configuration works around.
 

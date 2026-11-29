@@ -91,7 +91,7 @@ actions. Chat evidence also requires `board.view_chat_report`. Evidence stays re
 survives edits or removal of the target.
 
 To close a report without changing the content, run **Mark selected reports reviewed**. To act on
-the target, run **Hide reported content and mark reviewed**. The action requires change permission
+the target, run **Hide reported content and mark reviewed**. Both actions require change permission
 for the target. For channel messages and DMs, grant `communities.change_message` and
 `communities.change_directmessage` respectively. Delete permissions do not grant these actions.
 

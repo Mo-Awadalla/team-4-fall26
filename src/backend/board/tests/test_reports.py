@@ -172,6 +172,9 @@ def test_report_queue_requires_staff_and_permissions_and_preserves_readonly_evid
     report.refresh_from_db()
     assert report.reason == "Staff-only evidence"
     assert report.target_body == draft["body"]
+    staff.user_permissions.add(
+        Permission.objects.get(content_type__app_label="board", codename="change_post")
+    )
     moderator.post(queue_url, {"action": "mark_reviewed", "_selected_action": [str(report.pk)]})
     report.refresh_from_db()
     assert report.reviewed_at is not None
