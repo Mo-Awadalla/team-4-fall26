@@ -17,20 +17,53 @@
 	let keyword = $state(''),
 		sender = $state(''),
 		date = $state('');
+	let submittedQuery: string | null = null;
+	let generation = 0;
+	let pending = false;
+
+	async function fetchResults(query: string) {
+		const current = ++generation;
+		pending = true;
+		try {
+			const result = await communityRequest<{
+				items: { id: number; created_at: string; author_name: string; content: string }[];
+			}>(url + '?' + query);
+			if (current === generation) {
+				submittedQuery = query;
+				onresults(result.items);
+			}
+		} catch (e) {
+			if (current === generation) {
+				onresults([]);
+				onerror(e instanceof Error ? e.message : 'Search failed.');
+			}
+		} finally {
+			if (current === generation) pending = false;
+		}
+	}
+
 	async function search() {
 		const params = new SvelteURLSearchParams();
 		if (keyword.trim()) params.set('q', keyword.trim());
 		if (sender.trim()) params.set('sender', sender.trim());
 		if (date) params.set('date', date);
-		try {
-			const result = await communityRequest<{
-				items: { id: number; created_at: string; author_name: string; content: string }[];
-			}>(url + '?' + params);
-			onresults(result.items);
-		} catch (e) {
-			onerror(e instanceof Error ? e.message : 'Search failed.');
-		}
+		submittedQuery = null;
+		await fetchResults(params.toString());
 	}
+
+	$effect(() => {
+		void url;
+		submittedQuery = null;
+		const timer = window.setInterval(() => {
+			if (!document.hidden && !pending && submittedQuery !== null)
+				void fetchResults(submittedQuery);
+		}, 9000);
+		return () => {
+			window.clearInterval(timer);
+			generation++;
+			pending = false;
+		};
+	});
 </script>
 
 <form

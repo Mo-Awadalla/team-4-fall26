@@ -102,13 +102,25 @@
 		}
 	}
 	let pins = $state<DirectMessage[]>([]);
-	async function showPins() {
+	let pinsGeneration = 0;
+	let pinsInFlight = false;
+	async function showPins(refresh = false) {
+		if (refresh && pinsInFlight) return;
+		pinsInFlight = true;
+		const current = generation;
+		const request = ++pinsGeneration;
 		try {
-			pins = (await communityRequest<{ items: DirectMessage[] }>(`/dms/${conversation.id}/pins`))
-				.items;
+			const result = await communityRequest<{ items: DirectMessage[] }>(
+				`/dms/${conversation.id}/pins`
+			);
+			if (current !== generation || request !== pinsGeneration || panel !== 'pins') return;
+			pins = result.items;
 			reconcileSelections(messages.filter((message) => message.deleted_at));
 		} catch (e) {
-			error = problem(e);
+			if (current === generation && request === pinsGeneration && panel === 'pins')
+				error = problem(e);
+		} finally {
+			if (request === pinsGeneration) pinsInFlight = false;
 		}
 	}
 	async function pin(item: DirectMessage) {
@@ -119,7 +131,7 @@
 				{ pinned: !item.pinned_at }
 			);
 			messages = messages.map((m) => (m.id === item.id ? updated : m));
-			await showPins();
+			if (panel === 'pins') await showPins();
 		} catch (e) {
 			error = problem(e);
 		}
@@ -225,7 +237,8 @@
 		polling = true;
 		const current = generation;
 		try {
-			const visible = ++refreshCount % 3 === 0 ? messages.slice(-250).map((m) => m.id) : [];
+			const refreshPanels = ++refreshCount % 3 === 0;
+			const visible = refreshPanels ? messages.slice(-250).map((m) => m.id) : [];
 			const page = await pollMessages<DirectMessage>(base(), cursor, visible);
 			if (current !== generation) return;
 
@@ -239,6 +252,7 @@
 			hasOlder ||= merged.length > 250;
 			messages = merged.slice(-250);
 			reconcileSelections(page.updates);
+			if (refreshPanels && panel === 'pins') void showPins(true);
 			await tick();
 			if (current === generation && shouldFollow) {
 				bottom();
@@ -357,6 +371,8 @@
 			aria-label="Pinned messages"
 			aria-expanded={panel === 'pins'}
 			onclick={() => {
+				pinsGeneration++;
+				pins = [];
 				panel = panel === 'pins' ? null : 'pins';
 				if (panel) void showPins();
 			}}><Pin size={18} /></button
@@ -366,15 +382,22 @@
 			title="Search conversation"
 			aria-label="Search conversation"
 			aria-expanded={panel === 'search'}
-			onclick={() => (panel = panel === 'search' ? null : 'search')}><Search size={18} /></button
+			onclick={() => {
+				pinsGeneration++;
+				matches = [];
+				searched = false;
+				panel = panel === 'search' ? null : 'search';
+			}}><Search size={18} /></button
 		>
 		<button
 			class="chat-icon {chatControls.icon}"
 			title="Conversation settings"
 			aria-label="Conversation settings"
 			aria-expanded={panel === 'settings'}
-			onclick={() => (panel = panel === 'settings' ? null : 'settings')}
-			><Settings size={18} /></button
+			onclick={() => {
+				pinsGeneration++;
+				panel = panel === 'settings' ? null : 'settings';
+			}}><Settings size={18} /></button
 		>
 	</header>
 	<section class="dm-panel" hidden={panel !== 'settings'}>

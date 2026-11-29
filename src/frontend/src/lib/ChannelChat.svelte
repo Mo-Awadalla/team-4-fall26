@@ -88,6 +88,8 @@
 		refreshCount = 0;
 	let polling = false;
 	let generation = 0;
+	let pinsGeneration = 0;
+	let pinsInFlight = false;
 	let messageList = $state<HTMLDivElement>();
 	let composeEl = $state<HTMLTextAreaElement>();
 
@@ -209,7 +211,8 @@
 		polling = true;
 		const current = generation;
 		try {
-			const visible = ++refreshCount % 3 === 0 ? messages.slice(-250).map((m) => m.id) : [];
+			const refreshPanels = ++refreshCount % 3 === 0;
+			const visible = refreshPanels ? messages.slice(-250).map((m) => m.id) : [];
 			const page = await pollMessages<Message>(base() + '/messages', cursor, visible);
 			if (current !== generation) return;
 			const previous = cursor;
@@ -218,6 +221,7 @@
 			hasOlder ||= merged.length > 250;
 			messages = merged.slice(-250);
 			reconcileSelections(page.updates);
+			if (refreshPanels && showPinsPanel) void loadPins(true);
 			if (
 				cursor > previous &&
 				messageList &&
@@ -324,18 +328,28 @@
 		}
 	}
 
-	async function loadPins() {
+	async function loadPins(refresh = false) {
+		if (refresh && pinsInFlight) return;
+		pinsInFlight = true;
+		const current = generation;
+		const request = ++pinsGeneration;
 		try {
-			pins = (await communityRequest<{ items: Message[] }>(`${base()}/pins`)).items;
+			const result = await communityRequest<{ items: Message[] }>(`${base()}/pins`);
+			if (current !== generation || request !== pinsGeneration || (refresh && !showPinsPanel))
+				return;
+			pins = result.items;
 			reconcileSelections(messages.filter((message) => message.deleted_at));
 			results = null;
 			showPinsPanel = true;
 		} catch (cause) {
-			error = problem(cause);
+			if (current === generation && request === pinsGeneration) error = problem(cause);
+		} finally {
+			if (request === pinsGeneration) pinsInFlight = false;
 		}
 	}
 
 	function closeOverlay() {
+		pinsGeneration++;
 		results = null;
 		pins = null;
 		showSearch = false;
@@ -406,10 +420,9 @@
 				aria-label="Search messages"
 				title="Search"
 				onclick={() => {
+					pinsGeneration++;
 					showSearch = !showSearch;
-					if (!showSearch) {
-						results = null;
-					}
+					results = null;
 					pins = null;
 					showPinsPanel = false;
 				}}
@@ -424,6 +437,7 @@
 				onclick={() => {
 					void loadPins();
 					showSearch = false;
+					results = null;
 				}}
 			>
 				<Pin size={18} />
