@@ -21,8 +21,11 @@ moderation behavior.
 
 Keep listing submissions closed until a reviewer confirms the deployed workflow:
 
-1. Enable Django admin with Terraform's `django_enable_admin` setting. Give an active staff account
-   `spots.view_studyspot` and `spots.change_studyspot`. Do not use a superuser for this check.
+1. Enable Django admin with Terraform's `django_enable_admin` setting. Open `/admin/` on the
+   API Gateway origin from `terraform -chdir=infra/terraform output -raw api_endpoint`. If the
+   deployment has no Django superuser, [create the first administrator](#create-the-first-administrator).
+   In **Users**, create a separate reviewer with **Staff status** on and **Superuser status** off.
+   Grant the reviewer `spots.view_studyspot` and `spots.change_studyspot`.
 2. Submit a test business listing. Confirm the owner sees **Pending approval** and an anonymous
    reader cannot find the listing in search or open its detail URL.
 3. Sign in to Django admin as the reviewer and follow the [listing approval steps](api.md#managing-listings).
@@ -33,6 +36,30 @@ Before enabling chat moderation, grant `communities.change_message` and
 `communities.change_directmessage` as appropriate. Existing delete permissions do not grant
 Hide or Restore. Use the [staff permissions](board.md#reports-and-staff-access) to provision a
 non-superuser chat moderator, then confirm that account can hide and restore a test message.
+
+### Create the first administrator
+
+Use this procedure only if the deployed database has no Django superuser. Use the same checkout
+that built the deployed management Lambda. Apply the migrations first. Before enabling bootstrap,
+restrict `lambda:InvokeFunction` on the management function to the deployment operator.
+
+1. Enable bootstrap on the management function only:
+
+   ```shell
+   terraform -chdir=infra/terraform apply -target=aws_lambda_function.manage -var=django_admin_bootstrap=true
+   ```
+
+2. Run `just aws-bootstrap-admin` in a terminal. Use a unique password from a password manager.
+   The command prompts without echo and sends a Django password hash, not the password.
+   It creates `studyspot-bootstrap-admin` without granting access to any existing account.
+3. Disable bootstrap, whether the command succeeded or failed:
+
+   ```shell
+   terraform -chdir=infra/terraform apply -target=aws_lambda_function.manage -var=django_admin_bootstrap=false
+   ```
+
+4. If Django admin is enabled, sign in on the API Gateway origin. Keep the bootstrap account for
+   staff provisioning only. Use a separate, limited staff account for moderation.
 
 | Part | How it is served | Driven by |
 |---|---|---|

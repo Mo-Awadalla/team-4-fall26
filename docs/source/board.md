@@ -86,8 +86,9 @@ Reporting sends the reason privately to staff. A repeated report from the same a
 
 On the backend origin, open **Board > Reports** in Django admin at `/admin/board/report/`. The queue
 starts with pending reports on board posts, comments, reviews, channel messages, and direct messages.
-Only active staff with report permission can view evidence. Chat evidence also requires
-`board.view_chat_report`. Evidence stays read-only and survives edits or removal of the target.
+Grant active staff `board.view_report` to read reports and `board.change_report` to run queue
+actions. Chat evidence also requires `board.view_chat_report`. Evidence stays read-only and
+survives edits or removal of the target.
 
 To close a report without changing the content, run **Mark selected reports reviewed**. To act on
 the target, run **Hide reported content and mark reviewed**. The action requires change permission

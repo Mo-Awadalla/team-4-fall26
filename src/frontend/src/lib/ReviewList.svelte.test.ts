@@ -785,7 +785,7 @@ describe('review session and navigation boundaries', () => {
 });
 
 describe('review moderation', () => {
-	it('shows the hidden author review privately with delete but no edit or republish', async () => {
+	it('lets the author delete a hidden review and write a new one, but not edit it', async () => {
 		const { session } = await started();
 		const hidden = review({ hidden_at: '2026-11-25T12:00:00Z', body: 'A hidden review.' });
 		const { fetcher } = routed((url, init) => {
@@ -804,6 +804,7 @@ describe('review moderation', () => {
 		await page.getByRole('button', { name: 'Delete review', exact: true }).click();
 		await page.getByRole('button', { name: 'Confirm delete review' }).click();
 		await expect.element(page.getByText('A hidden review.')).not.toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: 'Write a review' })).toBeVisible();
 	});
 
 	it('reports a review with signed-in credentials and retains a failed reason for retry', async () => {

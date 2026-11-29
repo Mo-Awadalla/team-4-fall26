@@ -28,8 +28,8 @@
 	</p>
 	{#if review.hidden_at}
 		<p class="reviews-note">
-			Hidden by staff. Only you and staff can see this review. You can delete it, but cannot edit or
-			republish it unless staff restores it.
+			Hidden by staff. Only you and staff can see this review. You can delete it, but you cannot
+			edit it while it is hidden.
 		</p>
 	{/if}
 	{#if scores.length > 0}<p class="reviews-scores">{scores.join(' · ')}</p>{/if}
