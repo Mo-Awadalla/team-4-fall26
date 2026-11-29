@@ -16,7 +16,7 @@ from django.db import IntegrityError, connection
 from accounts.models import Account, AccountType, Favourite
 from accounts.tests.test_favourites_api import create_account
 from spots.management.commands.load_spots import CONTRACT_FIELDS
-from spots.models import StudySpot
+from spots.models import ListingStatus, StudySpot
 
 from .test_spots_api import RECORDS
 
@@ -54,6 +54,7 @@ class TestLoading:
     def test_writes_every_record(self, tmp_path: Path) -> None:
         load(write_snapshot(tmp_path, RECORDS))
         assert StudySpot.objects.count() == len(RECORDS)
+        assert not StudySpot.objects.exclude(listing_status=ListingStatus.APPROVED).exists()
 
     def test_is_repeatable(self, tmp_path: Path) -> None:
         path = write_snapshot(tmp_path, RECORDS)
@@ -327,6 +328,7 @@ class TestFavouriteSnapshotLifecycle:
             refreshed = StudySpot.objects.get(pk=RECORDS[0]["id"])
             assert refreshed.name == "Refreshed library"
             assert refreshed.owner_id is None
+            assert refreshed.listing_status == ListingStatus.APPROVED
         assert f"loaded {len(records)} spots from {path}" in output.getvalue()
 
     @pytest.mark.parametrize("collision_index", [0, 500])
