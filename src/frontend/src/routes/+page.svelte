@@ -21,7 +21,7 @@
 	import SpotFiltersBar from '$lib/SpotFilters.svelte';
 	import type LocomotiveScroll from 'locomotive-scroll';
 	import 'locomotive-scroll/locomotive-scroll.css';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		ApiError,
 		DEFAULT_LIMIT,
@@ -440,6 +440,8 @@
 
 	/** The results, so the Map tab can bring them into view. */
 	let results = $state<HTMLDivElement | null>(null);
+	/** The hero, whose shrink the Map tab waits out before scrolling. */
+	let hero = $state<HTMLElement | null>(null);
 
 	/**
 	 * The Map tab in the header.
@@ -452,6 +454,17 @@
 	async function showMap(): Promise<void> {
 		view = 'map';
 		if (status === 'idle') await run(true);
+
+		// Results arriving shrink the hero out of the way, as a transition. Aim
+		// at where the results come to rest, not where they are mid-shrink, or
+		// the scroll overshoots by however much the hero has still to lose.
+		await tick();
+		await Promise.all(
+			(hero?.getAnimations({ subtree: true }) ?? []).map((animation) =>
+				// A transition cancelled by a newer one has nothing left to wait for.
+				animation.finished.catch(() => undefined)
+			)
+		);
 
 		// Past the hero, which otherwise fills the screen on a fresh page.
 		const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -532,7 +545,12 @@
 		<div class="first-scene">
 			<SearchBackground />
 			<div class="search-stage" class:browsing={!searched}>
-				<section class="hero" class:compact={searched} aria-labelledby="hero-title">
+				<section
+					class="hero"
+					class:compact={searched}
+					aria-labelledby="hero-title"
+					bind:this={hero}
+				>
 					<h1 id="hero-title">Find a place to study together.</h1>
 
 					<div class="search-card">
@@ -637,7 +655,11 @@
 					was being handed every card of every result set. The count line
 					inside announces the outcome now, which is the part worth hearing.
 				-->
-				<div class:results-panel={spots.length > 0 && status !== 'error'} bind:this={results}>
+				<div
+					class="results"
+					class:results-panel={spots.length > 0 && status !== 'error'}
+					bind:this={results}
+				>
 					{#if spots.length > 0 && status !== 'error'}
 						<SpotResults
 							{spots}
@@ -988,6 +1010,11 @@
 
 	.status strong {
 		color: var(--color-text);
+	}
+
+	/* The Map tab scrolls here; stop below the sticky header, not under it. */
+	.results {
+		scroll-margin-top: calc(var(--home-header-height) + 8px);
 	}
 
 	.results-panel {
