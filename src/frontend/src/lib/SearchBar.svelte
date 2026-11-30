@@ -152,4 +152,12 @@
 		clip-path: inset(50%);
 		white-space: nowrap;
 	}
+
+	@media (pointer: coarse) {
+		/* Fingers get the repo's 44px target; a mouse keeps the drawn size. */
+		.submit {
+			width: 44px;
+			height: 44px;
+		}
+	}
 </style>

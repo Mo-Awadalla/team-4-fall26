@@ -1024,6 +1024,14 @@
 		background: #f7f1eb;
 	}
 
+	@media (pointer: coarse) {
+		/* Fingers get the repo's 44px target; a mouse keeps the drawn size. */
+		.chip,
+		.filters-toggle {
+			min-height: 44px;
+		}
+	}
+
 	@media (max-width: 740px) {
 		.page {
 			--home-header-height: 56px;

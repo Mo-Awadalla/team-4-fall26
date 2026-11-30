@@ -158,4 +158,12 @@
 		outline: 2px solid #fff8ed;
 		outline-offset: 3px;
 	}
+
+	@media (pointer: coarse) {
+		/* Fingers get the repo's 44px target, still 8px above the scene's edge. */
+		.motion-control {
+			top: calc(min(100%, 100svh - var(--home-header-height)) - 52px);
+			min-height: 44px;
+		}
+	}
 </style>

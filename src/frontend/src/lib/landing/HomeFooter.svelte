@@ -393,4 +393,26 @@
 			margin-top: 48px;
 		}
 	}
+
+	/*
+		Fingers get the repo's 44px target. The links stand 35px apart, so
+		padding alone would overlap their targets; on touch they stand 44px
+		apart instead, and the footer grows to fit.
+	*/
+	@media (pointer: coarse) {
+		.column {
+			gap: 0;
+		}
+
+		.title {
+			margin-bottom: 6px;
+		}
+
+		.column a,
+		.legal a {
+			display: inline-flex;
+			min-height: 44px;
+			align-items: center;
+		}
+	}
 </style>

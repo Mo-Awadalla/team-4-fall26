@@ -609,6 +609,15 @@
 		}
 	}
 
+	@media (pointer: coarse) {
+		/* Fingers get the repo's 44px target; a mouse keeps the drawn size. */
+		.name {
+			display: inline-flex;
+			min-height: 44px;
+			align-items: center;
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.roll span,
 		.vote,
@@ -626,7 +635,7 @@
 
 		.vote {
 			min-width: 84px;
-			height: 40px;
+			height: 44px;
 			gap: 8px;
 			font-size: 11px;
 		}

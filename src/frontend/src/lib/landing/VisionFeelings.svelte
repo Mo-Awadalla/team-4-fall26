@@ -328,4 +328,11 @@
 			margin-bottom: 120px;
 		}
 	}
+
+	@media (pointer: coarse) {
+		/* Fingers get the repo's 44px target; a mouse keeps the drawn size. */
+		.list button {
+			min-height: 44px;
+		}
+	}
 </style>
