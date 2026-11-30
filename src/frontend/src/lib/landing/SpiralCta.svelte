@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { SPIRAL_PICTURES as PICTURES } from './spiral-pictures';
 
 	/*
@@ -86,6 +87,13 @@
 
 	let copies = $state(0);
 	let section: HTMLElement;
+
+	/**
+	 * Pictures that failed to load. They come from Wikimedia Commons by exact
+	 * filename, so a file renamed or deleted there would otherwise leave a
+	 * broken-image icon; each is drawn as a plain tile instead.
+	 */
+	const failed = new SvelteSet<string>();
 	const items: HTMLElement[] = [];
 
 	const fraction = (value: number) => ((value % 1) + 1) % 1;
@@ -282,15 +290,21 @@
 <section class="spiral" aria-label="Find your spot" bind:this={section}>
 	<div class="layer" aria-hidden="true">
 		{#each { length: copies }, index (index)}
+			{@const src = PICTURES[index % PICTURES.length]}
 			<div class="item" bind:this={items[index]}>
-				<img
-					class="picture"
-					src={PICTURES[index % PICTURES.length]}
-					alt=""
-					loading="lazy"
-					decoding="async"
-					draggable="false"
-				/>
+				{#if failed.has(src)}
+					<span class="picture missing"></span>
+				{:else}
+					<img
+						class="picture"
+						{src}
+						alt=""
+						loading="lazy"
+						decoding="async"
+						draggable="false"
+						onerror={() => failed.add(src)}
+					/>
+				{/if}
 			</div>
 		{/each}
 	</div>
@@ -365,6 +379,11 @@
 			transform 0.45s cubic-bezier(0.23, 1, 0.32, 1),
 			box-shadow 0.45s cubic-bezier(0.23, 1, 0.32, 1);
 		user-select: none;
+	}
+
+	/* A Commons file that is gone stays in the stream as a plain tile. */
+	.missing {
+		background: #ded8cc;
 	}
 
 	/* A picture under the pointer lifts out of the stream and straightens. */

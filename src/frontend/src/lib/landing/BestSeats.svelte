@@ -7,7 +7,14 @@
 	import { place, readableCategory } from '$lib/spot';
 	import { orderByTrunk, routeColour, routeTextColour, walkMinutes } from '$lib/subway';
 
-	let { boroughs }: { boroughs: readonly BoroughSeats[] } = $props();
+	let { boroughs: offered }: { boroughs: readonly BoroughSeats[] } = $props();
+
+	/**
+	 * Only the boroughs with a seat to show. The rule is strict enough that a
+	 * snapshot refresh can leave a borough with none (Staten Island has exactly
+	 * five today), and a tab that opens on an empty list reads as broken.
+	 */
+	const boroughs = $derived(offered.filter((group) => group.seats.length > 0));
 
 	/** Invite-card colours, one per row, so neighbouring cards never match. */
 	const CARD_COLOURS = [

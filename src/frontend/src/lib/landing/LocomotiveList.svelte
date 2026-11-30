@@ -170,6 +170,8 @@
 		overflow: hidden;
 		width: 0;
 		flex: none;
+		/* Under the picture, so one that fails to load still opens as a tile. */
+		background-color: color-mix(in srgb, var(--ink, #000) 12%, transparent);
 		background-position: center;
 		background-size: cover;
 		vertical-align: bottom;

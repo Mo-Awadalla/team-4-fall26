@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { FEELINGS, imageUrl, sourceUrl, type Artwork } from './feelings';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { FEELINGS, imageUrl, sourceUrl, type Artwork, type Feeling } from './feelings';
 
 	/** How long each feeling holds before the list moves on by itself. */
 	const CYCLE_MS = 5000;
@@ -10,9 +11,21 @@
 	let chosen = $state(false);
 	let list: HTMLElement;
 
+	/**
+	 * Pictures that failed to load. They come from Wikimedia Commons by exact
+	 * filename, so a file renamed or deleted there would otherwise leave a
+	 * broken-image icon; each is drawn as a plain tile instead.
+	 */
+	const failed = new SvelteSet<string>();
+
 	function choose(index: number) {
 		chosen = true;
 		active = index;
+	}
+
+	/** The small picture beside a feeling's name: its first artwork. */
+	function thumb(feeling: Feeling): string {
+		return imageUrl(feeling.artworks[0], 250);
 	}
 
 	function credit(artwork: Artwork): string {
@@ -37,13 +50,19 @@
 </script>
 
 {#snippet frame(artwork: Artwork, kind: string, caption?: string)}
+	{@const src = imageUrl(artwork)}
 	<figure class="frame {kind}">
-		<img
-			src={imageUrl(artwork)}
-			alt="{artwork.title}, {artwork.artist}"
-			loading="lazy"
-			decoding="async"
-		/>
+		{#if failed.has(src)}
+			<span class="missing" role="img" aria-label="{artwork.title}, {artwork.artist}"></span>
+		{:else}
+			<img
+				{src}
+				alt="{artwork.title}, {artwork.artist}"
+				loading="lazy"
+				decoding="async"
+				onerror={() => failed.add(src)}
+			/>
+		{/if}
 		<figcaption>
 			{#if caption}<span class="meaning">{caption}</span>{/if}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external image credit -->
@@ -76,7 +95,14 @@
 							onclick={() => choose(i)}
 						>
 							<span class="thumb" aria-hidden="true">
-								<img src={imageUrl(feeling.artworks[0], 250)} alt="" loading="lazy" />
+								{#if !failed.has(thumb(feeling))}
+									<img
+										src={thumb(feeling)}
+										alt=""
+										loading="lazy"
+										onerror={() => failed.add(thumb(feeling))}
+									/>
+								{/if}
 							</span>
 							{feeling.name}
 						</button>
@@ -174,6 +200,7 @@
 		display: inline-block;
 		width: 0;
 		height: 0.9em;
+		background: #ebe4da;
 		flex: none;
 		overflow: hidden;
 		margin-right: 0;
@@ -231,7 +258,8 @@
 		transition-delay: 140ms;
 	}
 
-	.frame img {
+	.frame img,
+	.frame .missing {
 		display: block;
 		width: 100%;
 		aspect-ratio: 4 / 5;
