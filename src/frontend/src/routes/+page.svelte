@@ -649,6 +649,12 @@
 
 	.first-scene {
 		position: relative;
+		/*
+			The hero's glow reaches 18% past its sides, which is past the screen
+			edge whenever the hero nearly fills the width. Clip, not hidden, so
+			this does not become a scroll container.
+		*/
+		overflow-x: clip;
 	}
 
 	.search-stage {
