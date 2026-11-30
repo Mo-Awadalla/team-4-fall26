@@ -510,6 +510,111 @@ describe('the Map tab in the header', () => {
 	});
 });
 
+describe('Near me', () => {
+	let realGeolocation: PropertyDescriptor | undefined;
+
+	beforeEach(() => {
+		realGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+	});
+
+	afterEach(() => {
+		// Defined on the instance by the stub, so removing it uncovers the
+		// browser's own getter on the prototype again.
+		if (realGeolocation) Object.defineProperty(navigator, 'geolocation', realGeolocation);
+		else delete (navigator as { geolocation?: Geolocation }).geolocation;
+	});
+
+	/** Replace the browser's Geolocation; `undefined` is a browser without one. */
+	function stubGeolocation(answer: Geolocation['getCurrentPosition'] | undefined): void {
+		Object.defineProperty(navigator, 'geolocation', {
+			configurable: true,
+			value: answer === undefined ? undefined : { getCurrentPosition: answer }
+		});
+	}
+
+	function allow(): void {
+		stubGeolocation((success) =>
+			success({ coords: { latitude: 40.7336, longitude: -74.0027 } } as GeolocationPosition)
+		);
+	}
+
+	function refuse(code: number): void {
+		stubGeolocation((_, failure) =>
+			failure?.({
+				code,
+				message: '',
+				PERMISSION_DENIED: 1,
+				POSITION_UNAVAILABLE: 2,
+				TIMEOUT: 3
+			} as GeolocationPositionError)
+		);
+	}
+
+	const nearMe = () => page.getByRole('button', { name: 'Near me' });
+
+	it('orders the city by distance from where the browser says you are', async () => {
+		allow();
+		renderHome();
+
+		await openFilters();
+		await nearMe().click();
+
+		await expect.element(page.getByText('400 m from you')).toBeInTheDocument();
+		expect(lastRequest().path).toBe('/api/spots');
+		expect(lastRequest().parameters.get('near_lat')).toBe('40.7336');
+		expect(lastRequest().parameters.get('near_lng')).toBe('-74.0027');
+	});
+
+	it('says what to do when location is refused, and asks the API for nothing', async () => {
+		refuse(1);
+		renderHome();
+
+		await openFilters();
+		await nearMe().click();
+
+		await expect
+			.element(page.getByRole('alert').getByText(/blocked.*neighborhood/))
+			.toBeInTheDocument();
+		expect(calls.some((call) => call.parameters.has('near_lat'))).toBe(false);
+	});
+
+	it('says so when the browser has no location to give', async () => {
+		stubGeolocation(undefined);
+		renderHome();
+
+		await openFilters();
+		await nearMe().click();
+
+		await expect
+			.element(page.getByRole('alert').getByText(/can't share your location/))
+			.toBeInTheDocument();
+	});
+
+	it('suggests trying again when finding the position failed', async () => {
+		refuse(3);
+		renderHome();
+
+		await openFilters();
+		await nearMe().click();
+
+		await expect.element(page.getByRole('alert').getByText(/Try again/)).toBeInTheDocument();
+	});
+
+	it('empties the search box, because a search cannot be ordered by distance', async () => {
+		allow();
+		renderHome();
+		await box().fill('library');
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+
+		await openFilters();
+		await nearMe().click();
+
+		await expect.element(page.getByText('400 m from you')).toBeInTheDocument();
+		expect((box().element() as HTMLInputElement).value).toBe('');
+		expect(lastRequest().parameters.has('q')).toBe(false);
+	});
+});
+
 describe('Nearest first from a neighborhood', () => {
 	const picker = () => page.getByLabelText(/^Near neighborhood/);
 

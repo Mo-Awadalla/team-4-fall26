@@ -6,15 +6,35 @@
 		neighborhoods: NeighborhoodGroup[];
 		/** The point results are ordered from, or null for the usual order. */
 		near: Near | null;
+		locating: boolean;
+		/** Why Near me did not work, in words for the reader; empty when it did. */
+		notice: string;
+		onLocate: () => void;
 		onNeighborhood: (name: string) => void;
 		onClear: () => void;
 	};
 
-	let { neighborhoods, near, onNeighborhood, onClear }: Props = $props();
+	let { neighborhoods, near, locating, notice, onLocate, onNeighborhood, onClear }: Props =
+		$props();
 </script>
 
 <div class="near" role="group" aria-label="Sort by distance">
 	<div class="near-row">
+		<button
+			type="button"
+			class="locate"
+			aria-pressed={near?.kind === 'point'}
+			disabled={locating}
+			onclick={onLocate}
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<circle cx="12" cy="12" r="3.2" />
+				<path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" />
+				<circle cx="12" cy="12" r="7" />
+			</svg>
+			{locating ? 'Finding you…' : 'Near me'}
+		</button>
+
 		<label class="field">
 			<span>Near neighborhood</span>
 			<!--
@@ -52,6 +72,10 @@
 			<button type="button" class="clear" onclick={onClear}>Stop sorting by distance</button>
 		</p>
 	{/if}
+
+	{#if notice}
+		<p class="notice" role="alert">{notice}</p>
+	{/if}
 </div>
 
 <style>
@@ -63,8 +87,49 @@
 
 	.near-row {
 		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 8px;
 	}
 
+	.locate {
+		display: inline-flex;
+		min-height: 56px;
+		align-items: center;
+		gap: 8px;
+		padding: 0 16px;
+		border: 1px solid var(--ln-border, rgb(255 255 255 / 8%));
+		border-radius: 10px;
+		background: var(--ln-surface, #141516);
+		color: var(--ln-text, #f7f8f8);
+		font-size: 14px;
+		font-weight: 500;
+		cursor: pointer;
+	}
+
+	.locate:hover {
+		background: var(--ln-raised, #1c1d1f);
+	}
+
+	.locate[aria-pressed='true'] {
+		border-color: var(--ln-brand-hover, #7170ff);
+		color: var(--ln-brand-hover, #7170ff);
+	}
+
+	.locate:disabled {
+		cursor: progress;
+		opacity: 0.7;
+	}
+
+	.locate svg {
+		width: 16px;
+		height: 16px;
+		fill: none;
+		stroke: currentColor;
+		stroke-linecap: round;
+		stroke-width: 1.8;
+	}
+
+	.locate:focus-visible,
 	.clear:focus-visible,
 	select:focus-visible {
 		outline: 2px solid var(--ln-brand-hover, #7170ff);
@@ -125,5 +190,13 @@
 
 	.clear:hover {
 		text-decoration: underline;
+	}
+
+	.notice {
+		margin: 0;
+		padding: 0 6px;
+		color: #eb5757;
+		font-size: 13px;
+		line-height: 1.5;
 	}
 </style>

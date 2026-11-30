@@ -31,6 +31,7 @@
 		searchSpots
 	} from '$lib/api';
 	import type { Facets, Near, NearbySpot, SpotFilters, StudySpot } from '$lib/contract';
+	import { locate } from '$lib/near';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -104,6 +105,16 @@
 	 * relevance and takes no point -- so setting one empties the other.
 	 */
 	let near = $state<Near | null>(null);
+	let locating = $state(false);
+	/** Why Near me did not work, in words for the reader; empty when it did. */
+	let nearNotice = $state('');
+
+	/**
+	 * Tags each Near me click, like `latestSearch` does requests, so a position
+	 * that arrives after the reader has moved on -- typed a search, picked a
+	 * neighborhood -- is dropped rather than snatching the results back.
+	 */
+	let latestLocate = 0;
 
 	/** Whether the filter menu is open. Closed, its controls still apply. */
 	let filtersOpen = $state(false);
@@ -325,8 +336,14 @@
 		runNow();
 	}
 
-	/** Stop ordering by distance. Leaves the request to the caller. */
+	/**
+	 * Stop ordering by distance, and abandon a Near me still waiting for a
+	 * position. Leaves the request to the caller, which knows what comes next.
+	 */
 	function leaveNear(): void {
+		latestLocate++;
+		locating = false;
+		nearNotice = '';
 		near = null;
 	}
 
@@ -334,7 +351,36 @@
 	function useNear(next: Near): void {
 		query = '';
 		near = next;
+		nearNotice = '';
 		runNow();
+	}
+
+	async function handleLocate(): Promise<void> {
+		const request = ++latestLocate;
+		locating = true;
+		nearNotice = '';
+
+		const outcome = await locate(navigator.geolocation);
+		if (request !== latestLocate) return;
+		locating = false;
+
+		switch (outcome.kind) {
+			case 'found':
+				useNear({ kind: 'point', latitude: outcome.latitude, longitude: outcome.longitude });
+				break;
+			case 'denied':
+				nearNotice =
+					"Location access is blocked for this site. Allow it in your browser's site settings, or choose a neighborhood instead.";
+				break;
+			case 'unsupported':
+				nearNotice = "This browser can't share your location. Choose a neighborhood instead.";
+				break;
+			case 'unavailable':
+				nearNotice = "Couldn't find your location. Try again, or choose a neighborhood instead.";
+				break;
+			default:
+				outcome satisfies never;
+		}
 	}
 
 	/**
@@ -511,6 +557,9 @@
 							<NearControl
 								neighborhoods={data.neighborhoods}
 								{near}
+								{locating}
+								notice={nearNotice}
+								onLocate={() => void handleLocate()}
 								onNeighborhood={handleNeighborhood}
 								onClear={handleClearNear}
 							/>
