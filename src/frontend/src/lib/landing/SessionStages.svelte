@@ -97,7 +97,7 @@
 
 		// The phone's live data and its map start a screen before the section
 		// arrives rather than with the page: they are several screens down, and
-		// on a slow connection the hero should not wait behind five requests
+		// on a slow connection the hero should not wait behind four requests
 		// and a map engine that most visitors never scroll to.
 		const approach = new IntersectionObserver(
 			([entry]) => {
@@ -221,10 +221,9 @@
 	const spotName = $derived(seat?.name ?? '');
 
 	/*
-		Until a spot has real reviews -- from StudySpot's students or from
-		Google -- it shows a few samples, labelled as samples, so the screen
-		shows what a review looks like. They are picked by the spot's id, so a
-		spot always shows the same ones.
+		Until a spot has reviews from StudySpot students, show labelled samples
+		so readers can see what a review looks like. The spot ID determines which
+		samples appear.
 	*/
 	const SAMPLES: readonly Omit<Review, 'id' | 'created_at'>[] = [
 		{
@@ -286,29 +285,7 @@
 		}));
 	}
 
-	type Attribution = { name: string; uri: string | null };
-	type GooglePlace = {
-		name: string;
-		rating: number | null;
-		rating_count: number;
-		maps_uri: string | null;
-		reviews: {
-			author: Attribution;
-			author_photo: string | null;
-			rating: number;
-			text: string;
-			when: string;
-		}[];
-		photos: { uri: string; attributions: Attribution[] }[];
-	};
-
-	/** Google's page for the open spot: null when it has none, 'off' when unavailable. */
-	let google = $state<GooglePlace | null | 'off' | 'loading'>('loading');
-
-	const googleReviews = $derived(
-		typeof google === 'object' && google !== null ? google.reviews.length : 0
-	);
-	const sample = $derived(reviewsState === 'ready' && reviews.length === 0 && googleReviews === 0);
+	const sample = $derived(reviewsState === 'ready' && reviews.length === 0);
 	const shown = $derived(sample ? samplesFor(spotId) : reviews);
 	const average = $derived(
 		shown.length ? shown.reduce((sum, review) => sum + review.rating, 0) / shown.length : 0
@@ -323,60 +300,6 @@
 				: 0
 		}))
 	);
-
-	/** Google's reviews and StudySpot's, as one row of cards. */
-	type Card = {
-		key: string;
-		author: string;
-		photo: string | null;
-		rating: number;
-		text: string;
-		when: string;
-		tags: string[];
-		from: 'google' | 'studyspot' | 'sample';
-	};
-	const cards = $derived<Card[]>([
-		...(typeof google === 'object' && google !== null
-			? google.reviews.map((review, i) => ({
-					key: `g${i}`,
-					author: review.author.name,
-					photo: review.author_photo,
-					rating: review.rating,
-					text: review.text,
-					when: review.when,
-					tags: [],
-					from: 'google' as const
-				}))
-			: []),
-		...shown.map((review) => ({
-			key: `s${review.id}`,
-			author: review.author ?? 'A student',
-			photo: null,
-			rating: review.rating,
-			text: review.body,
-			when: review.created_at
-				? new Date(review.created_at).toLocaleDateString('en-US', {
-						month: 'short',
-						day: 'numeric'
-					})
-				: '',
-			tags: liked(review),
-			from: sample ? ('sample' as const) : ('studyspot' as const)
-		}))
-	]);
-
-	async function openGoogle(id: string, search: number) {
-		google = 'loading';
-		try {
-			const response = await fetch(`/api/spots/${encodeURIComponent(id)}/google`, {
-				headers: { accept: 'application/json' }
-			});
-			if (search !== reviewSearch) return;
-			google = response.ok ? ((await response.json()) as GooglePlace | null) : 'off';
-		} catch {
-			if (search === reviewSearch) google = 'off';
-		}
-	}
 
 	/** The open spot in full: its coordinates for the map, its address for directions. */
 	let detail = $state<StudySpot | null>(null);
@@ -399,7 +322,6 @@
 		postError = '';
 		const search = ++reviewSearch;
 		reviewsState = 'loading';
-		void openGoogle(id, search);
 		void openDetail(id, search);
 		try {
 			const response = await fetch(`/api/spots/${encodeURIComponent(id)}/reviews?limit=20`, {
@@ -586,20 +508,8 @@
 			{/each}
 		</p>
 
-		<!-- The header: Google's photos when there are some, else where it is. -->
 		<div class="hero">
-			{#if typeof google === 'object' && google !== null && google.photos.length}
-				<div class="photos">
-					{#each google.photos as photo, i (photo.uri)}
-						<figure>
-							<img src={photo.uri} alt="{spotName}, photo {i + 1}" loading="lazy" />
-							{#if photo.attributions[0]}
-								<figcaption>{photo.attributions[0].name}</figcaption>
-							{/if}
-						</figure>
-					{/each}
-				</div>
-			{:else if detail}
+			{#if detail}
 				<PhoneMap spots={[detail]} picked={detail.id} onPick={() => {}} still />
 			{/if}
 		</div>
@@ -628,7 +538,7 @@
 			<div class="facts">
 				<div>
 					<small>Rating</small>
-					<strong>{shown.length || googleReviews ? average.toFixed(1) : '–'} ★</strong>
+					<strong>{shown.length ? average.toFixed(1) : '–'} ★</strong>
 				</div>
 				<div>
 					<small>Walk</small>
@@ -654,7 +564,7 @@
 
 		{#if reviewsState === 'loading'}
 			<p class="empty">Loading reviews…</p>
-		{:else if !cards.length}
+		{:else if !shown.length}
 			<p class="empty">No reviews yet. Be the first.</p>
 		{:else}
 			<div class="summary">
@@ -670,32 +580,37 @@
 						</span>
 					{/each}
 					<small class="total">
-						{cards.length} rating{cards.length === 1 ? '' : 's'}
+						{shown.length} rating{shown.length === 1 ? '' : 's'}
 					</small>
 				</div>
 			</div>
 
 			<div class="cards">
-				{#each cards as card (card.key)}
+				{#each shown as review (review.id)}
+					{@const author = review.author ?? 'A student'}
+					{@const tags = liked(review)}
 					<article class="card">
 						<header>
-							{#if card.photo}
-								<img class="avatar round" src={card.photo} alt="" />
-							{:else}
-								<span class="avatar round" style:--hue={hue(card.author)}
-									>{card.author.charAt(0).toUpperCase()}</span
-								>
-							{/if}
+							<span class="avatar round" style:--hue={hue(author)}
+								>{author.charAt(0).toUpperCase()}</span
+							>
 							<span>
-								<strong>{card.author}</strong>
-								<small>{card.when}{card.from === 'google' ? ' · Google' : ''}</small>
+								<strong>{author}</strong>
+								<small>
+									{review.created_at
+										? new Date(review.created_at).toLocaleDateString('en-US', {
+												month: 'short',
+												day: 'numeric'
+											})
+										: ''}
+								</small>
 							</span>
 						</header>
-						{@render stars(card.rating)}
-						{#if card.text}<p>{card.text}</p>{/if}
-						{#if card.tags.length}
+						{@render stars(review.rating)}
+						{#if review.body}<p>{review.body}</p>{/if}
+						{#if tags.length}
 							<span class="tags"
-								>{#each card.tags as tag (tag)}<i>{tag}</i>{/each}</span
+								>{#each tags as tag (tag)}<i>{tag}</i>{/each}</span
 							>
 						{/if}
 					</article>
@@ -1293,44 +1208,6 @@
 		scrollbar-width: none;
 	}
 
-	.photos {
-		display: flex;
-		gap: 6px;
-		margin: 0 0 12px;
-		overflow-x: auto;
-		scroll-snap-type: x mandatory;
-		scrollbar-width: none;
-	}
-
-	.photos figure {
-		position: relative;
-		flex: none;
-		width: 78%;
-		margin: 0;
-		scroll-snap-align: start;
-	}
-
-	.photos img {
-		display: block;
-		width: 100%;
-		aspect-ratio: 4 / 3;
-		border-radius: 14px;
-		object-fit: cover;
-	}
-
-	.photos figcaption {
-		position: absolute;
-		bottom: 6px;
-		left: 8px;
-		color: #fff;
-		font-size: 9.5px;
-		text-shadow: 0 1px 3px rgb(0 0 0 / 70%);
-	}
-
-	img.avatar {
-		object-fit: cover;
-	}
-
 	.stars {
 		width: 72px;
 		height: 13px;
@@ -1473,21 +1350,6 @@
 		margin: 0 0 12px;
 		border-radius: 16px;
 		background: #e4ebe6;
-	}
-
-	.hero .photos {
-		height: 100%;
-		margin: 0;
-	}
-
-	.hero .photos figure {
-		width: 100%;
-	}
-
-	.hero .photos img {
-		height: 100%;
-		aspect-ratio: auto;
-		border-radius: 0;
 	}
 
 	.place-name {
