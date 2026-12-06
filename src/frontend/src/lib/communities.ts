@@ -1,4 +1,5 @@
 /** Browser contract for the public community API. */
+import { ApiError } from './api';
 import { session } from './session.svelte';
 
 export type Community = {
@@ -117,9 +118,17 @@ export async function communityRequest<T>(path: string, method = 'GET', body?: o
 			response.status === 401 ||
 			(response.status === 403 && result?.error?.code === 'unauthorized')
 		) {
-			throw new Error('Sign in to your StudySpot account to continue.');
+			throw new ApiError(
+				'unauthorized',
+				'Sign in to your StudySpot account to continue.',
+				response.status
+			);
 		}
-		throw new Error(result?.error?.message ?? `Request failed (${response.status}).`);
+		throw new ApiError(
+			result?.error?.code ?? 'error',
+			result?.error?.message ?? `Request failed (${response.status}).`,
+			response.status
+		);
 	}
 	return response.status === 204 ? (undefined as T) : await response.json();
 }
