@@ -545,6 +545,33 @@ class TestEmailFromIdToken:
 
 
 @pytest.mark.django_db
+class TestStudentDirectory:
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "offset=-1",
+            "offset=abc",
+            "offset=100001",
+            "offset=99999999999999999999",
+        ],
+    )
+    def test_rejects_an_invalid_or_too_large_offset(
+        self, client: Any, token: Token, query: str
+    ) -> None:
+        client.post(
+            "/account",
+            {"account_type": "student"},
+            content_type="application/json",
+            **bearer(token()),
+        )
+
+        response = client.get(f"/people?{query}", **bearer(token()))
+
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+
+
+@pytest.mark.django_db
 class TestUsernameAvailability:
     def test_says_a_free_name_is_available(self, client: Any) -> None:
         body = client.get("/usernames/grace_h").json()

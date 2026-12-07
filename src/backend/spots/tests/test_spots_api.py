@@ -247,12 +247,26 @@ class TestFilters:
 class TestValidation:
     @pytest.mark.parametrize(
         "query",
-        ["limit=0", "limit=101", "limit=abc", "offset=-1", "name=", "borough=Yonkers"],
+        [
+            "limit=0",
+            "limit=101",
+            "limit=abc",
+            "offset=-1",
+            "offset=100001",
+            "offset=99999999999999999999",
+            "name=",
+            "borough=Yonkers",
+        ],
     )
     def test_a_bad_parameter_is_422(self, client: Any, spots: list[StudySpot], query: str) -> None:
         response = client.get(f"/spots?{query}")
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "validation_error"
+
+    def test_the_largest_offset_is_an_empty_page(self, client: Any, spots: list[StudySpot]) -> None:
+        response = client.get("/spots?offset=100000")
+        assert response.status_code == 200
+        assert response.json()["items"] == []
 
     def test_an_unknown_parameter_is_rejected(self, client: Any, spots: list[StudySpot]) -> None:
         # A misspelled filter that was ignored would return a plausible page of

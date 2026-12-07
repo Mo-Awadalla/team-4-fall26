@@ -224,7 +224,10 @@ class TestEndpoint:
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "validation_error"
 
-    @pytest.mark.parametrize("query", ["q=", "q=library&bogus=1", "q=library&limit=0"])
+    @pytest.mark.parametrize(
+        "query",
+        ["q=", "q=library&bogus=1", "q=library&limit=0", "q=library&offset=99999999999999999999"],
+    )
     def test_a_bad_parameter_is_422(self, client: Any, spots: list[StudySpot], query: str) -> None:
         assert client.get(f"/spots/search?{query}").status_code == 422
 

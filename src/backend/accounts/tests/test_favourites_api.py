@@ -410,6 +410,7 @@ class TestFavouritesList:
             ("offset=1.5", "offset"),
             ("offset=abc", "offset"),
             ("offset=", "offset"),
+            ("offset=99999999999999999999", "offset"),
             ("name=Library", "name"),
         ],
     )

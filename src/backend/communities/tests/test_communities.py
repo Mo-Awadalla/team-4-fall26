@@ -252,6 +252,29 @@ def test_member_cap_is_enforced(monkeypatch):
     assert client_for(second).post(f"/communities/{community.pk}/join").status_code == 422
 
 
+@pytest.mark.parametrize(
+    "query",
+    ["offset=99999999999999999999", "q=%00", "q=Math%00"],
+)
+def test_community_list_rejects_values_postgres_cannot_take(query):
+    owner = get_user_model().objects.create_user(username="owner", password="test-password")
+    response = client_for(owner).get(f"/communities?{query}")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_member_list_rejects_an_offset_postgres_cannot_take():
+    owner = get_user_model().objects.create_user(username="owner", password="test-password")
+    client = client_for(owner)
+    community_id = client.post("/communities", {"name": "Math 51A"}, format="json").data["id"]
+
+    response = client.get(f"/communities/{community_id}/members?offset=99999999999999999999")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
 @pytest.mark.parametrize("preview", [True, False])
 def test_new_browser_guest_access_follows_its_switch_and_requires_csrf(settings, preview):
     settings.CHAT_GUEST_ACCESS = preview

@@ -262,7 +262,14 @@ class TestReading:
         assert "example.com" not in response.content.decode()
 
     @pytest.mark.parametrize(
-        "query", [{"limit": 0}, {"limit": 101}, {"offset": -1}, {"sort": "rating"}]
+        "query",
+        [
+            {"limit": 0},
+            {"limit": 101},
+            {"offset": -1},
+            {"offset": "99999999999999999999"},
+            {"sort": "rating"},
+        ],
     )
     def test_rejects_a_bad_query(self, library: StudySpot, query: dict[str, Any]) -> None:
         response = APIClient().get(reviews_url(library.pk), query)
