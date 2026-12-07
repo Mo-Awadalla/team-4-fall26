@@ -253,23 +253,20 @@ def test_member_cap_is_enforced(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "query",
-    ["offset=99999999999999999999", "q=%00", "q=Math%00"],
+    ("path", "query"),
+    [
+        ("/communities", "offset=99999999999999999999"),
+        ("/communities", "q=%00"),
+        ("/communities", "q=Math%00"),
+        ("/communities/{community_id}/members", "offset=99999999999999999999"),
+    ],
 )
-def test_community_list_rejects_values_postgres_cannot_take(query):
-    owner = get_user_model().objects.create_user(username="owner", password="test-password")
-    response = client_for(owner).get(f"/communities?{query}")
-
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "validation_error"
-
-
-def test_member_list_rejects_an_offset_postgres_cannot_take():
+def test_community_lists_reject_invalid_queries(path, query):
     owner = get_user_model().objects.create_user(username="owner", password="test-password")
     client = client_for(owner)
     community_id = client.post("/communities", {"name": "Math 51A"}, format="json").data["id"]
 
-    response = client.get(f"/communities/{community_id}/members?offset=99999999999999999999")
+    response = client.get(f"{path.format(community_id=community_id)}?{query}")
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"

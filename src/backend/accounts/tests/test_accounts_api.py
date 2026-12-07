@@ -551,6 +551,8 @@ class TestStudentDirectory:
         [
             "offset=-1",
             "offset=abc",
+            "offset=",
+            "offset=1.0",
             "offset=100001",
             "offset=99999999999999999999",
         ],
