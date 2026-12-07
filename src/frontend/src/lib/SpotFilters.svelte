@@ -57,6 +57,9 @@
 				onchange={(event) => set({ borough: event.currentTarget.value })}
 			>
 				<option value="">Any</option>
+				{#if filters.borough && !facets?.boroughs.some((facet) => facet.value === filters.borough)}
+					<option value={filters.borough}>{filters.borough}</option>
+				{/if}
 				{#each facets?.boroughs ?? [] as facet (facet.value)}
 					<option value={facet.value}>{facet.value} ({facet.count})</option>
 				{/each}
@@ -70,6 +73,9 @@
 				onchange={(event) => set({ category: event.currentTarget.value })}
 			>
 				<option value="">Any</option>
+				{#if filters.category && !facets?.categories.some((facet) => facet.value === filters.category)}
+					<option value={filters.category}>{readable(filters.category)}</option>
+				{/if}
 				{#each facets?.categories ?? [] as facet (facet.value)}
 					<option value={facet.value}>{readable(facet.value)} ({facet.count})</option>
 				{/each}
