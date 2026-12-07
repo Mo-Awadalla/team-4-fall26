@@ -11,7 +11,7 @@ from rest_framework.response import Response
 
 from .dm_views import conversation_for, direct_message_data, person_key
 from .message_views import author_name, channel_for, member_role, message_data, poll_data
-from .models import DirectMessage, RoomMemberState, Vote
+from .models import VISIBLE_MESSAGES, DirectMessage, RoomMemberState, Vote
 from .views import CommunityView
 
 
@@ -27,9 +27,12 @@ def room_messages(request, *, community_id=None, channel_id=None, conversation_i
 
 
 class PollVote(CommunityView):
+    @transaction.atomic
     def put(self, request, message_id, **room):
         messages, key = room_messages(request, **room)
-        message = get_object_or_404(messages, pk=message_id, deleted_at__isnull=True)
+        message = get_object_or_404(
+            messages.filter(VISIBLE_MESSAGES).select_for_update(of=("self",)), pk=message_id
+        )
         if not message.poll_id:
             raise NotFound("Poll unavailable.")
 

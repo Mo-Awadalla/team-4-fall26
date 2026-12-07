@@ -23,7 +23,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
-from spots.models import Borough, StudySpot
+from spots.models import Borough, ListingStatus, StudySpot
 
 #: Written into the deployment package by infra/scripts/build-lambda.sh.
 BUNDLED_DATASET = Path(settings.BASE_DIR) / "data" / "spots.json"
@@ -103,6 +103,7 @@ def to_spot(record: Any, index: int) -> StudySpot:
         id=record.get("id"),
         name=record.get("name"),
         category=record.get("category"),
+        listing_status=ListingStatus.APPROVED,
         address=record.get("address"),
         neighborhood=record.get("neighborhood"),
         borough=normalize_borough(record.get("borough")),

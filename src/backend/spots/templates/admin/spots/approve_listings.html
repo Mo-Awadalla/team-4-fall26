@@ -1,0 +1,29 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block content %}
+<p>Review every listing below before approving it. Changes made after this page loaded will require another review.</p>
+{% for listing in listings %}
+<section class="module">
+  <h2>{{ listing.fields.name }}</h2>
+  <table>
+    <caption>{{ listing.id }}</caption>
+    <tbody>
+    {% for field, value in listing.fields.items %}
+      <tr><th scope="row">{{ field }}</th><td>{{ value|default_if_none:"Not provided"|linebreaksbr }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="approve_listings">
+  <input type="hidden" name="approval_snapshot" value="{{ approval_snapshot }}">
+  {% for listing in listings %}
+  <input type="hidden" name="{{ action_checkbox_name }}" value="{{ listing.id }}">
+  {% endfor %}
+  <input type="submit" name="confirm_approval" value="Approve reviewed listings">
+  <a href="{% url opts|admin_urlname:'changelist' %}">Cancel</a>
+</form>
+{% endblock %}

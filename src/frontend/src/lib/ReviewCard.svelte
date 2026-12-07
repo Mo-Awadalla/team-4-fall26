@@ -26,6 +26,12 @@
 		· <time datetime={review.created_at}>{postedOn(review.created_at)}</time>
 		· <span class="reviews-rating">Overall {review.rating}/5</span>
 	</p>
+	{#if review.hidden_at}
+		<p class="reviews-note">
+			Hidden by staff. Only you and staff can see this review. You can delete it, but you cannot
+			edit it while it is hidden.
+		</p>
+	{/if}
 	{#if scores.length > 0}<p class="reviews-scores">{scores.join(' · ')}</p>{/if}
 	{#if review.body}<p class="reviews-body">{review.body}</p>{/if}
 	{#if review.reply}

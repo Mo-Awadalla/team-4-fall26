@@ -74,12 +74,13 @@ class PostWriteSerializer(StrictSerializer):
         if len(distinct) > 10:
             raise serializers.ValidationError("Use at most 10 distinct tags.")
         spot_ids = {key for kind, key in distinct if kind == TagKind.SPOT}
-        spots = dict(StudySpot.objects.filter(pk__in=spot_ids).values_list("id", "name"))
+        spots = dict(StudySpot.objects.public().filter(pk__in=spot_ids).values_list("id", "name"))
         retained = set()
         if self.instance is not None:
             retained = set(
                 self.instance.tags.filter(kind=TagKind.SPOT).values_list("key", flat=True)
             )
+            retained -= set(StudySpot.objects.filter(pk__in=retained).values_list("id", flat=True))
         if spot_ids - spots.keys() - retained:
             raise serializers.ValidationError("Choose an existing study spot.")
         for value in distinct.values():
@@ -115,12 +116,19 @@ class PageQuerySerializer(StrictSerializer):
 
 
 class PostQuerySerializer(PageQuerySerializer):
-    before = serializers.IntegerField(min_value=1, max_value=MAX_ID, required=False)
+    before = serializers.RegexField(r"^(?:[01]:)?[1-9][0-9]*$", max_length=21, required=False)
     q = TextField(max_length=10000, required=False, allow_blank=True)
     subject = TextField(required=False, allow_blank=True)
     university = TextField(required=False, allow_blank=True)
     spot = TextField(max_length=255, required=False, allow_blank=True)
     kind = serializers.ChoiceField(choices=PostKind.choices, required=False)
+
+    def validate_before(self, value):
+        pinned, separator, identifier = value.rpartition(":")
+        post_id = int(identifier)
+        if post_id > MAX_ID:
+            raise serializers.ValidationError("This post identifier is too large.")
+        return (pinned == "1" if separator else None, post_id)
 
     def validate(self, attrs):
         for kind in (TagKind.SUBJECT, TagKind.UNIVERSITY):
@@ -141,18 +149,27 @@ class TagQuerySerializer(PageQuerySerializer):
     q = TextField(max_length=255, required=False, allow_blank=True)
 
 
-def spot_labels(tags) -> dict[str, str]:
+def spot_labels(tags) -> dict[str, str | None]:
     ids = {tag.key for tag in tags if tag.kind == TagKind.SPOT}
-    return dict(StudySpot.objects.filter(pk__in=ids).values_list("id", "name")) if ids else {}
+    if not ids:
+        return {}
+    labels: dict[str, str | None] = dict(
+        StudySpot.objects.public().filter(pk__in=ids).values_list("id", "name")
+    )
+    private_ids = StudySpot.objects.filter(pk__in=ids).exclude(pk__in=labels)
+    labels.update((spot_id, None) for spot_id in private_ids.values_list("id", flat=True))
+    return labels
 
 
-def tag_view(tag: Tag, spots: dict[str, str]) -> dict:
+def tag_view(tag: Tag, spots: dict[str, str | None]) -> dict:
     is_spot = tag.kind == TagKind.SPOT
     return {
         "kind": tag.kind,
         "value": tag.key,
-        "label": spots.get(tag.key, tag.label) if is_spot else tag.label,
-        "available": not is_spot or tag.key in spots,
+        "label": (spots.get(tag.key, tag.label) or "Study spot unavailable")
+        if is_spot
+        else tag.label,
+        "available": not is_spot or bool(spots.get(tag.key)),
     }
 
 
@@ -185,6 +202,7 @@ class PostSerializer(AuthoredSerializer):
             "id",
             "kind",
             "title",
+            "is_pinned",
             "body",
             "tags",
             "author",

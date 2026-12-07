@@ -16,6 +16,8 @@ import type {
 	UsernameCheck
 } from './contract';
 
+export type OwnedListing = StudySpot & { listing_status: 'pending' | 'approved' };
+
 async function request<T>(path: string, init: RequestInit, fetcher: Fetcher): Promise<T> {
 	let response: Response;
 	try {
@@ -120,16 +122,16 @@ export function completeSignUp(
 export function listOwnedListings(
 	credentials: Credentials,
 	fetcher: Fetcher = globalThis.fetch
-): Promise<{ items: StudySpot[] }> {
+): Promise<{ items: OwnedListing[] }> {
 	return authenticatedRequest('/api/listings', credentials, {}, fetcher);
 }
 
-/** Create a listing owned by the caller's business account; answers the new spot. */
+/** Create a listing owned by the caller's business account; answers it, pending approval. */
 export function createListing(
 	credentials: Credentials,
 	draft: ListingDraft,
 	fetcher: Fetcher = globalThis.fetch
-): Promise<StudySpot> {
+): Promise<OwnedListing> {
 	return authenticatedRequest(
 		'/api/listings',
 		credentials,
@@ -144,7 +146,7 @@ export function updateListing(
 	id: string,
 	changes: ListingChanges,
 	fetcher: Fetcher = globalThis.fetch
-): Promise<StudySpot> {
+): Promise<OwnedListing> {
 	return authenticatedRequest(
 		`/api/listings/${encodeURIComponent(id)}`,
 		credentials,

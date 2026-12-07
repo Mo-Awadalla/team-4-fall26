@@ -10,6 +10,77 @@ Student profiles work the same way, for the same reason: the usernames are not k
 
 Apply the review reply migration before serving the updated review API. Publish the frontend after the migrated API is ready.
 
+### Deploy moderation to an existing environment
+
+Apply `accounts.0004_account_activity_permission`, `board.0003_moderation_verification`,
+`spots.0016_moderation_verification`, and `communities.0023_reversible_message_hiding` before
+serving the new API. Both Lambda functions use the same archive. A full Terraform apply updates
+the API as well as the management function.
+
+1. Run `just aws-build`. Plan and apply the management function only. Confirm the plan does not
+   update the API function.
+
+   ```shell
+   terraform -chdir=infra/terraform plan -target=aws_lambda_function.manage
+   terraform -chdir=infra/terraform apply -target=aws_lambda_function.manage
+   ```
+
+2. Run `just aws-migrate`. Stop if the invocation reports `FunctionError` or if the management
+   response does not contain `"statusCode": 200`. A successful AWS invocation alone does not
+   confirm that Django applied the migrations.
+3. Run `just aws-plan` and `just aws-apply` to update the API. Then verify moderation with the
+   checks below before running `just aws-frontend`.
+
+If you cannot update the management function separately, take the affected routes offline before
+applying the new packages. Keep them offline until migrations and API verification pass.
+
+### Verify the moderation rollout
+
+Keep listing submissions closed until a reviewer confirms the deployed workflow:
+
+1. Enable Django admin with Terraform's `django_enable_admin` setting. Open `/admin/` on the
+   API Gateway origin from `terraform -chdir=infra/terraform output -raw api_endpoint`. If the
+   deployment has no Django superuser, [create the first administrator](#create-the-first-administrator).
+   In **Users**, create a separate reviewer with **Staff status** on and **Superuser status** off.
+   Grant the reviewer `spots.view_studyspot` and `spots.change_studyspot`.
+2. Submit a test business listing. Confirm the owner sees **Pending approval** and an anonymous
+   reader cannot find the listing in search or open its detail URL.
+3. Sign in to Django admin as the reviewer and follow the [listing approval steps](api.md#managing-listings).
+   Confirm the listing appears in search and opens publicly after approval.
+4. Publish the frontend and open listing submissions only after those checks pass.
+
+Before enabling chat moderation, grant `communities.change_message` and
+`communities.change_directmessage` as appropriate. Existing delete permissions do not grant
+Hide or Restore. Use the [staff permissions](board.md#reports-and-staff-access) to provision a
+non-superuser chat moderator, then confirm that account can hide and restore a test message.
+
+### Create the first administrator
+
+Use this procedure only if the deployed database has no Django superuser. Run the recipe from
+the checkout that built the deployed management Lambda. The recipe uses the locked Django
+version, and the Lambda accepts only its own PBKDF2 iteration count. If bootstrap returns `400`
+for a hash produced by the recipe, check that the local and deployed backend revisions match.
+Apply the migrations first. Before enabling bootstrap, restrict `lambda:InvokeFunction` on the
+management function to the deployment operator.
+
+1. Enable bootstrap on the management function only:
+
+   ```shell
+   terraform -chdir=infra/terraform apply -target=aws_lambda_function.manage -var=django_admin_bootstrap=true
+   ```
+
+2. Run `just aws-bootstrap-admin` in a terminal. Use a unique password from a password manager.
+   The command prompts without echo and sends a Django password hash, not the password.
+   It creates `studyspot-bootstrap-admin` without granting access to any existing account.
+3. Disable bootstrap, whether the command succeeded or failed:
+
+   ```shell
+   terraform -chdir=infra/terraform apply -target=aws_lambda_function.manage -var=django_admin_bootstrap=false
+   ```
+
+4. If Django admin is enabled, sign in on the API Gateway origin. Keep the bootstrap account for
+   staff provisioning only. Use a separate, limited staff account for moderation.
+
 | Part | How it is served | Driven by |
 |---|---|---|
 | Frontend | S3 behind CloudFront, prerendered with `adapter-static` | `just aws-frontend` |
@@ -65,7 +136,9 @@ just aws-frontend
 just aws-verify
 ```
 
-Redeploying later is `just aws-build` and `just aws-apply` for the backend, or `just aws-frontend` alone for the frontend. Ship additive, schema-compatible backend code, apply its migrations with `just aws-migrate`, and then publish frontend controls that require them. `just aws-plan` previews a change without applying it.
+For a frontend-only redeploy, run `just aws-frontend`. For a backend update that must migrate
+before serving traffic, follow [Deploy moderation to an existing environment](#deploy-moderation-to-an-existing-environment).
+For other backend updates, run `just aws-build`, `just aws-plan`, and `just aws-apply`.
 
 `infra/README.md` is the source of truth for this target and is not duplicated here. Read it before the first apply: it covers what the stack costs and which lever reduces it, the AWS credentials the Terraform needs, why there is no NAT gateway, how the database password reaches the function, why Terraform state has to move off a laptop before anyone else touches the stack, and the three account constraints the configuration works around.
 
@@ -93,6 +166,12 @@ The additive `accounts.0002` migration depends on `accounts.0001` and `spots.001
 Choose an application revision compatible with the applied schema. Preserve the feature-aware management package when rolling back the API. Do not replace it with an older management package as part of the rollback. Republish the frontend from the chosen application revision with `just aws-frontend`.
 
 Leave the additive favourites and review reply migrations applied during an application rollback. Reversing them deletes saved data. Reloading an older snapshot can also remove associated data when the snapshot omits imported spot IDs.
+
+Do not roll back to an API that ignores moderation state. An older API can expose pending listings,
+hidden posts, reviews, or chat messages, or accept requests from suspended accounts. Fix forward by
+default. If you must roll back, use a build that enforces all current visibility and suspension
+rules, or take the affected routes offline until a safe build is ready. Leave the moderation
+migrations applied.
 
 After replies have been written, keep a backend that knows the reply model on listing deletion requests. Older backend code does not include replies in Django's deletion cascade.
 

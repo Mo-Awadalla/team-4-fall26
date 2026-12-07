@@ -1,8 +1,9 @@
 import { page } from 'vitest/browser';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { tick } from 'svelte';
 
+import OwnedListings from './OwnedListings.svelte';
 import ReviewList from './ReviewList.svelte';
 import type { Fetcher } from './api';
 import type { Account, AccountType, Review, ReviewPage, ReviewReply } from './contract';
@@ -22,6 +23,7 @@ function review(overrides: Partial<Review> = {}): Review {
 		outlets: null,
 		body: '',
 		reply: null,
+		hidden_at: null,
 		// Midday UTC, so the date reads the same in every test machine's timezone.
 		created_at: '2026-11-18T12:00:00Z',
 		updated_at: '2026-11-18T12:00:00Z',
@@ -779,5 +781,155 @@ describe('review session and navigation boundaries', () => {
 			.element(page.getByLabelText('Review text', { exact: true }))
 			.not.toBeInTheDocument();
 		await expect.element(page.getByText('A public review remains.')).toBeInTheDocument();
+	});
+});
+
+describe('review moderation', () => {
+	it('lets the author delete a hidden review and write a new one, but not edit it', async () => {
+		const { session } = await started();
+		const hidden = review({ hidden_at: '2026-11-25T12:00:00Z', body: 'A hidden review.' });
+		const { fetcher } = routed((url, init) => {
+			if (url.pathname.endsWith('/viewer')) return json({ kind: 'student', own_review: hidden });
+			if (init.method === 'DELETE') return new Response(null, { status: 204 });
+			return json(reviewPage([]));
+		});
+		render(ReviewList, { spotId: SPOT_ID, fetcher, session });
+
+		await expect.element(page.getByText('A hidden review.')).toBeInTheDocument();
+		await expect.element(page.getByText(/Hidden by staff/)).toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: 'Edit review' })).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Write a review' }))
+			.not.toBeInTheDocument();
+		await page.getByRole('button', { name: 'Delete review', exact: true }).click();
+		await page.getByRole('button', { name: 'Confirm delete review' }).click();
+		await expect.element(page.getByText('A hidden review.')).not.toBeInTheDocument();
+		await expect.element(page.getByRole('button', { name: 'Write a review' })).toBeVisible();
+	});
+
+	it('reports a review with signed-in credentials and retains a failed reason for retry', async () => {
+		const { session } = await started();
+		let reports = 0;
+		const { fetcher, requests } = routed((url) => {
+			if (url.pathname.endsWith('/viewer')) return json({ kind: 'student', own_review: null });
+			if (url.pathname.endsWith('/reports')) {
+				reports++;
+				return reports === 1
+					? json({ error: { code: 'unavailable', message: 'Please retry.', details: [] } }, 503)
+					: json({ reported: true }, 201);
+			}
+			return json(reviewPage([review({ id: 20, body: 'A reportable review.' })]));
+		});
+		render(ReviewList, { spotId: SPOT_ID, fetcher, session });
+		await page.getByRole('button', { name: 'Report review', exact: true }).click();
+		const reason = page.getByLabelText('Reason for reporting this review');
+		await reason.fill('Contains harassment.');
+		await page.getByRole('button', { name: 'Send report' }).click();
+		await expect.element(page.getByText(/Your reason is still here\./)).toBeVisible();
+		await expect.element(reason).toHaveValue('Contains harassment.');
+		await page.getByRole('button', { name: 'Send report' }).click();
+		await expect
+			.element(page.getByText('Report received. Only staff can review reports.'))
+			.toBeInTheDocument();
+		const request = requests.find(({ url }) => url.endsWith('/20/reports'));
+		expect(request?.init.method).toBe('POST');
+		expect(new Headers(request?.init.headers).get('authorization')).toMatch(/^Bearer /);
+		expect(JSON.parse(String(request?.init.body))).toEqual({ reason: 'Contains harassment.' });
+	});
+
+	it('loads guest capability once and submits a CSRF-protected report with accounts disabled', async () => {
+		const session = new Session({
+			fetcher: (async () => json({ enabled: false })) as Fetcher,
+			storage: null
+		});
+		await session.start();
+		const requests: { url: string; init: RequestInit }[] = [];
+		const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init = {}) => {
+			requests.push({ url: String(input), init });
+			return String(input) === '/api/board/access'
+				? json({ can_report: true, limits: { reason: 2000 } })
+				: json({ reported: true }, 201);
+		});
+		document.cookie = 'csrftoken=review-csrf-token; path=/';
+		try {
+			const { fetcher } = routed(() => json(reviewPage([review({ id: 20 }), review({ id: 21 })])));
+			render(ReviewList, { spotId: SPOT_ID, fetcher, session });
+			await expect
+				.poll(
+					() => page.getByRole('button', { name: 'Report review', exact: true }).elements().length
+				)
+				.toBe(2);
+			await page.getByRole('button', { name: 'Report review', exact: true }).nth(0).click();
+			await page.getByLabelText('Reason for reporting this review').fill('Inappropriate content.');
+			await page.getByRole('button', { name: 'Send report' }).click();
+			await expect
+				.element(page.getByText('Report received. Only staff can review reports.'))
+				.toBeInTheDocument();
+			expect(requests.filter(({ url }) => url === '/api/board/access')).toHaveLength(1);
+			const request = requests.find(({ url }) => url.endsWith('/20/reports'));
+			expect(request?.init.credentials).toBe('same-origin');
+			expect(new Headers(request?.init.headers).get('x-csrftoken')).toBe('review-csrf-token');
+			expect(new Headers(request?.init.headers).has('authorization')).toBe(false);
+		} finally {
+			network.mockRestore();
+			document.cookie = 'csrftoken=; max-age=0; path=/';
+		}
+	});
+
+	it('does not offer guest reporting when the established capability denies it', async () => {
+		const { session } = await started('student', false);
+		const network = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValue(json({ can_report: false, limits: { reason: 2000 } }));
+		try {
+			const { fetcher } = routed(() => json(reviewPage([review()])));
+			render(ReviewList, { spotId: SPOT_ID, fetcher, session });
+			await expect.element(page.getByText('Overall 4/5')).toBeInTheDocument();
+			await expect.poll(() => network.mock.calls.length).toBe(1);
+			await expect
+				.element(page.getByRole('button', { name: 'Report review' }))
+				.not.toBeInTheDocument();
+		} finally {
+			network.mockRestore();
+		}
+	});
+});
+
+describe('owned listing moderation', () => {
+	it('shows pending approval without a public link while approved listings link to reviews', async () => {
+		const { session } = await started('business');
+		const network = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+			json({
+				items: [
+					{
+						id: 'listing:pending',
+						name: 'Pending cafe',
+						borough: 'Manhattan',
+						listing_status: 'pending'
+					},
+					{
+						id: 'listing:approved',
+						name: 'Approved cafe',
+						borough: 'Manhattan',
+						listing_status: 'approved'
+					}
+				]
+			})
+		);
+		try {
+			render(OwnedListings, { session });
+			await expect.element(page.getByText('Pending cafe')).toBeInTheDocument();
+			await expect.element(page.getByText('Manhattan · Pending approval')).toBeInTheDocument();
+			await expect
+				.element(page.getByRole('link', { name: /Pending cafe/ }))
+				.not.toBeInTheDocument();
+			const approved = page.getByRole('link', { name: /Approved cafe/ });
+			await expect.element(approved).toBeInTheDocument();
+			expect(approved.element().getAttribute('href')).toMatch(
+				/\/spots\/listing\?id=listing%3Aapproved#reviews$/
+			);
+		} finally {
+			network.mockRestore();
+		}
 	});
 });

@@ -54,6 +54,18 @@ class Borough(models.TextChoices):
     STATEN_ISLAND = "Staten Island", "Staten Island"
 
 
+class ListingStatus(models.TextChoices):
+    PENDING = "pending", "Pending approval"
+    APPROVED = "approved", "Approved"
+
+
+class StudySpotManager(models.Manager):
+    def public(self) -> models.QuerySet:
+        return self.filter(
+            models.Q(owner__isnull=True) | models.Q(listing_status=ListingStatus.APPROVED)
+        )
+
+
 class StudySpot(models.Model):
     """One study spot.
 
@@ -72,6 +84,13 @@ class StudySpot(models.Model):
     does not, so a search for "strasse" no longer matches "Straße". No record in
     the NYC snapshots is affected.
     """
+
+    listing_status = models.CharField(
+        max_length=8,
+        choices=ListingStatus.choices,
+        default=ListingStatus.PENDING,
+        db_default=ListingStatus.PENDING,
+    )
 
     #: Identifiers are prefixed with their source dataset, as in
     #: ``facdb:eec118768e15a5e03d3354abda7b00da``.
@@ -335,6 +354,8 @@ class StudySpot(models.Model):
         db_persist=True,
     )
 
+    objects = StudySpotManager()
+
     class Meta:
         db_table = "spots"
         verbose_name = "study spot"
@@ -345,6 +366,10 @@ class StudySpot(models.Model):
         ordering = ["name", "id"]
 
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(listing_status__in=ListingStatus.values),
+                name="spots_listing_status_known",
+            ),
             # The field's `choices` are only enforced by full_clean(), which the
             # loader does not call on every row. The database should refuse a
             # sixth borough whatever wrote it.
@@ -472,6 +497,7 @@ class Review(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    hidden_at = models.DateTimeField(null=True, blank=True, default=None)
 
     class Meta:
         constraints = [

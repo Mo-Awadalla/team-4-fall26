@@ -61,6 +61,11 @@ class StudySpotSerializer(serializers.ModelSerializer):
         ]
 
 
+class OwnedListingSerializer(StudySpotSerializer):
+    class Meta(StudySpotSerializer.Meta):
+        fields = [*StudySpotSerializer.Meta.fields, "listing_status"]
+
+
 class NearbySpotSerializer(StudySpotSerializer):
     """The summary plus how far the spot is from the point the caller gave.
 
@@ -95,8 +100,10 @@ def neighborhood_centre(name: str) -> Coordinates | None:
     in the water. Longitude can be averaged directly because no neighborhood in
     the city straddles the antimeridian.
     """
-    centre = StudySpot.objects.filter(neighborhood__iexact=name).aggregate(
-        latitude=Avg("latitude"), longitude=Avg("longitude")
+    centre = (
+        StudySpot.objects.public()
+        .filter(neighborhood__iexact=name)
+        .aggregate(latitude=Avg("latitude"), longitude=Avg("longitude"))
     )
     # Both columns are NOT NULL, so the means are absent together: exactly
     # when no row matched.
@@ -130,8 +137,7 @@ class ListingSerializer(serializers.ModelSerializer):
     fields the importer derives from city data -- the nearest subway station,
     the nearby-spot count, the city Wi-Fi hotspot and the sidewalk licence --
     are not writable here, and a body that names one is rejected rather than
-    quietly ignored. Responses use :class:`StudySpotSerializer`, so a listing
-    looks to every reader like any other spot.
+    quietly ignored.
     """
 
     borough = BoroughField()
@@ -525,6 +531,7 @@ class ReviewSerializer(serializers.ModelSerializer):
             "body",
             "created_at",
             "updated_at",
+            "hidden_at",
             "reply",
         ]
 

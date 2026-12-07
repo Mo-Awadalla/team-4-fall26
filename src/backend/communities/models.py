@@ -7,6 +7,8 @@ from django.contrib.postgres.search import SearchVector
 from django.db import models
 from django.db.models.functions import Lower
 
+VISIBLE_MESSAGES = models.Q(deleted_at__isnull=True, hidden_at__isnull=True)
+
 
 class Community(models.Model):
     name = models.CharField(max_length=100)
@@ -122,10 +124,16 @@ class ChatMessage(models.Model):
     )
     file_name = models.CharField(max_length=255, blank=True)
     file_bytes = models.BinaryField(null=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    hidden_at = models.DateTimeField(null=True, blank=True)
     objects = ChatMessageQuery()
 
     class Meta:
         abstract = True
+
+    @property
+    def unavailable_at(self):
+        return self.deleted_at or self.hidden_at
 
 
 class Message(ChatMessage):
@@ -137,7 +145,6 @@ class Message(ChatMessage):
     reply_to = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(null=True, blank=True)
-    deleted_at = models.DateTimeField(null=True, blank=True)
     pinned_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -270,7 +277,6 @@ class DirectMessage(ChatMessage):
     reply_to = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(null=True, blank=True)
-    deleted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         indexes = [models.Index(fields=["conversation", "id"], name="dm_message_page")]

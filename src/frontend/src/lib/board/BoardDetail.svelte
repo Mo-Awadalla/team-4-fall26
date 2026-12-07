@@ -17,7 +17,7 @@
 	} from '$lib/board';
 	import BoardComposer from './BoardComposer.svelte';
 	import BoardComments from './BoardComments.svelte';
-	import BoardReport from './BoardReport.svelte';
+	import ContentReport from '$lib/ContentReport.svelte';
 	import BoardTags from './BoardTags.svelte';
 
 	type PostFailure = { kind: 'not-found' } | { kind: 'retryable'; message: string };
@@ -110,6 +110,7 @@
 		<BoardComposer {access} initial={post} onsubmit={save} oncancel={() => (editing = false)} />
 	{:else}
 		<article class="board-detail" data-post-id={post.id} aria-label="Board post">
+			{#if post.is_pinned}<p class="board-pinned">Pinned by staff</p>{/if}
 			<p class="board-meta"><span>{kindLabels[post.kind]}</span></p>
 			<h1>{post.title}</h1>
 			<p class="board-meta">
@@ -130,7 +131,7 @@
 					>{/if}
 			</div>
 			{#if post.can_report && access?.can_report}
-				<BoardReport
+				<ContentReport
 					target="post"
 					limit={access.limits.reason}
 					onsubmit={(reason) => reportBoardPost(postId, reason)}

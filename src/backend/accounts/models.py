@@ -62,6 +62,7 @@ class Account(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        permissions = [("change_account_activity", "Can suspend and reactivate accounts")]
         constraints = [
             # "Ada" and "ada" are one person to anyone reading them.
             models.UniqueConstraint(

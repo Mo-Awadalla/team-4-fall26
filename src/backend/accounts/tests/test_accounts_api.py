@@ -17,8 +17,12 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.test import Client
+from django.urls import reverse
 from jwt.algorithms import RSAAlgorithm
 from jwt.utils import base64url_encode
+from rest_framework.test import APIClient
 
 from accounts.models import Account, AccountType
 
@@ -563,3 +567,214 @@ class TestUsernameAvailability:
 
     def test_needs_no_token(self, client: Any) -> None:
         assert client.get("/usernames/anyone").status_code == 200
+
+
+@pytest.fixture
+def account_moderator() -> Any:
+    moderator = get_user_model().objects.create_user(username="moderator", is_staff=True)
+    moderator.user_permissions.add(
+        Permission.objects.get(content_type__app_label="accounts", codename="add_account"),
+        Permission.objects.get(content_type__app_label="accounts", codename="change_account"),
+        Permission.objects.get(
+            content_type__app_label="accounts", codename="change_account_activity"
+        ),
+    )
+    return moderator
+
+
+@pytest.mark.django_db
+class TestAccountSuspension:
+    def test_admin_suspends_and_reactivates_the_same_signed_token(
+        self, client: Any, token: Token, account_moderator: Any, settings: Any
+    ) -> None:
+        settings.CHAT_GUEST_ACCESS = True
+        access = token(sub="provider-subject-without-a-pipe")
+        response = client.post(
+            "/account",
+            {"account_type": "student"},
+            content_type="application/json",
+            **bearer(access),
+        )
+        assert response.status_code == 201
+        account = Account.objects.get(user__username="provider-subject-without-a-pipe")
+        staff = Client()
+        staff.force_login(account_moderator)
+        url = reverse("admin:accounts_account_changelist")
+        paths = ("/account", "/favourites", "/communities", "/communities/access", "/board/access")
+        for path in paths:
+            assert client.get(path, **bearer(access)).status_code == 200
+
+        response = staff.post(
+            url, {"action": "suspend_accounts", "_selected_action": [account.pk], "index": "0"}
+        )
+
+        assert response.status_code == 302
+        account.user.refresh_from_db()
+        assert not account.user.is_active
+        for path in paths:
+            response = client.get(path, **bearer(access))
+            assert response.status_code == 403
+            assert response.json()["error"]["code"] == "forbidden"
+            assert response.json()["error"]["message"] == "This account is suspended."
+            assert "WWW-Authenticate" not in response
+        assert client.get("/spots").status_code == 200
+        assert client.get("/auth/config").status_code == 200
+
+        response = staff.post(
+            url, {"action": "reactivate_accounts", "_selected_action": [account.pk], "index": "0"}
+        )
+
+        assert response.status_code == 302
+        account.user.refresh_from_db()
+        assert account.user.is_active
+        for path in paths:
+            assert client.get(path, **bearer(access)).status_code == 200
+        account.refresh_from_db()
+        assert account.account_type == AccountType.STUDENT
+
+    @pytest.mark.parametrize(
+        ("action", "active"), [("suspend_accounts", True), ("reactivate_accounts", False)]
+    )
+    def test_activity_actions_require_account_moderation_permission(
+        self, client: Any, account_moderator: Any, action: str, active: bool
+    ) -> None:
+        account_moderator.user_permissions.remove(
+            Permission.objects.get(
+                content_type__app_label="accounts", codename="change_account_activity"
+            )
+        )
+        user = get_user_model().objects.create_user(username="target", is_active=active)
+        account = Account.objects.create(user=user, username="Target")
+        client.force_login(account_moderator)
+        url = reverse("admin:accounts_account_changelist")
+
+        response = client.get(url)
+
+        assert response.status_code == 200
+        assert f'value="{action}"' not in response.content.decode()
+        client.post(url, {"action": action, "_selected_action": [account.pk], "index": "0"})
+        user.refresh_from_db()
+        assert user.is_active is active
+
+    @pytest.mark.parametrize(
+        ("action", "active"), [("suspend_accounts", True), ("reactivate_accounts", False)]
+    )
+    def test_activity_actions_leave_staff_and_superusers_unchanged(
+        self, client: Any, account_moderator: Any, action: str, active: bool
+    ) -> None:
+        users = [
+            account_moderator,
+            get_user_model().objects.create_user(
+                username="staff-target", is_staff=True, is_active=active
+            ),
+            get_user_model().objects.create_user(
+                username="service-principal", is_superuser=True, is_active=active
+            ),
+        ]
+        selected = [
+            Account.objects.create(user=user, username=f"Protected{index}").pk
+            for index, user in enumerate(users)
+        ]
+        client.force_login(account_moderator)
+
+        response = client.post(
+            reverse("admin:accounts_account_changelist"),
+            {"action": action, "_selected_action": selected, "index": "0"},
+        )
+
+        assert response.status_code == 302
+        for user in users:
+            before = user.is_active
+            user.refresh_from_db()
+            assert user.is_active is before
+
+    def test_admin_cannot_bypass_student_email_verification(
+        self, client: Any, token: Token, account_moderator: Any
+    ) -> None:
+        response = client.get(
+            "/account", **bearer(token(email="unverified@example.com", email_verified=False))
+        )
+        assert response.status_code == 200
+        account = Account.objects.get(user__username="auth0|student")
+        client.force_login(account_moderator)
+
+        response = client.post(
+            reverse("admin:accounts_account_change", args=[account.pk]),
+            {
+                "account_type": "student",
+                "email": "verified@nyu.edu",
+                "email_verified": "on",
+                "business_name": "",
+                "_save": "Save",
+            },
+        )
+
+        assert response.status_code == 302
+        account.refresh_from_db()
+        assert account.account_type == ""
+        assert account.email == "unverified@example.com"
+        assert not account.email_verified
+        assert client.get(reverse("admin:accounts_account_add")).status_code == 403
+
+    def test_admin_filters_and_search_show_verification_and_activity(
+        self, client: Any, account_moderator: Any
+    ) -> None:
+        for username, verified, active in (
+            ("verified", True, True),
+            ("unverified", False, True),
+            ("suspended", True, False),
+        ):
+            user = get_user_model().objects.create_user(username=username, is_active=active)
+            Account.objects.create(
+                user=user,
+                username=username,
+                email=f"{username}@nyu.edu",
+                email_verified=verified,
+            )
+        client.force_login(account_moderator)
+
+        response = client.get(
+            reverse("admin:accounts_account_changelist"),
+            {"q": "nyu.edu", "email_verified__exact": "1", "user__is_active__exact": "0"},
+        )
+
+        assert response.status_code == 200
+        assert [account.username for account in response.context["cl"].result_list] == ["suspended"]
+
+    @pytest.mark.parametrize("guest_access", [True, False])
+    def test_suspended_django_session_cannot_fall_back_to_a_guest(
+        self, client: Any, token: Token, settings: Any, guest_access: bool
+    ) -> None:
+        settings.CHAT_GUEST_ACCESS = guest_access
+        assert client.get("/account", **bearer(token())).status_code == 200
+        account = Account.objects.get(user__username="auth0|student")
+        client.force_login(account.user)
+        session = client.session
+        session["community_guest_id"] = "existing-guest"
+        session.save()
+        account.user.is_active = False
+        account.user.save(update_fields=["is_active"])
+
+        for path in ("/communities/access", "/communities", "/dms", "/chat/notifications"):
+            response = client.get(path)
+            assert response.status_code == 403
+            assert response.json()["error"]["message"] == "This account is suspended."
+        response = client.post(
+            "/communities", {"name": "Forbidden guest group"}, content_type="application/json"
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["message"] == "This account is suspended."
+        assert client.session["community_guest_id"] == "existing-guest"
+
+    def test_force_authenticated_inactive_community_user_is_not_a_guest(
+        self, settings: Any
+    ) -> None:
+        settings.CHAT_GUEST_ACCESS = True
+        user = get_user_model().objects.create_user(username="inactive", is_active=False)
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        response = client.get("/communities")
+
+        assert response.status_code == 403
+        assert response.json()["error"]["message"] == "This account is suspended."

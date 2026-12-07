@@ -11,6 +11,7 @@ export type BoardAuthor = { kind: 'guest' | 'student' | 'business'; name: string
 export type BoardPost = {
 	id: number;
 	kind: PostKind;
+	is_pinned: boolean;
 	title: string;
 	body: string;
 	tags: TagView[];
@@ -91,7 +92,7 @@ export function boardUrl(
 }
 
 export const fetchBoardAccess = () => communityRequest<BoardAccess>('/board/access');
-export function fetchBoardPosts(filters: Partial<BoardFilters>, before?: number) {
+export function fetchBoardPosts(filters: Partial<BoardFilters>, before?: number | string) {
 	const params = filterParams(filters);
 	if (before !== undefined) params.set('before', String(before));
 	return communityRequest<BoardPage<BoardPost>>(`/board/posts?${params}`);

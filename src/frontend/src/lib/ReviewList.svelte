@@ -2,6 +2,8 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { ApiError, listReviews, type Fetcher } from './api';
+	import { fetchBoardAccess } from './board';
+	import ContentReport from './ContentReport.svelte';
 	import type {
 		AccountType,
 		Review,
@@ -19,6 +21,8 @@
 		deleteReviewReply,
 		getReviewViewer,
 		putReviewReply,
+		reportGuestReview,
+		reportReview,
 		updateReview
 	} from './reviews';
 	import { session as sharedSession, type Session, type SessionScope } from './session.svelte';
@@ -42,6 +46,7 @@
 		scope: SessionScope | null;
 		fetcher?: Fetcher;
 		accountType: AccountType | null | undefined;
+		status: Session['status'];
 	};
 	type ViewerState =
 		| { kind: 'loading' }
@@ -58,6 +63,9 @@
 	let mutation = $state<Mutation | null>(null);
 	let mutationError = $state<MutationError | null>(null);
 	let notice = $state('');
+	let guestReportAccess = $state<
+		{ kind: 'ready'; canReport: boolean; limit: number } | { kind: 'error' } | null
+	>(null);
 	let publicRequest = 0;
 	let viewerRequest = 0;
 	let alive = true;
@@ -88,6 +96,45 @@
 	);
 	const returnTo = $derived(`${spotPath(spotId)}#reviews`);
 
+	const canReport = $derived(
+		access !== null ||
+			(context?.session === session &&
+				context.spot === spotId &&
+				context.status === session.status &&
+				(session.status === 'signed-out' || session.status === 'disabled') &&
+				guestReportAccess?.kind === 'ready' &&
+				guestReportAccess.canReport)
+	);
+
+	async function loadGuestReportAccess(owner: PrivateContext): Promise<void> {
+		try {
+			const value = await fetchBoardAccess();
+			if (alive && context === owner && session === owner.session && spotId === owner.spot)
+				guestReportAccess = {
+					kind: 'ready',
+					canReport: value.can_report,
+					limit: value.limits.reason
+				};
+		} catch {
+			if (alive && context === owner) guestReportAccess = { kind: 'error' };
+		}
+	}
+
+	async function report(reviewId: number, reason: string): Promise<unknown> {
+		const owner = context;
+		if (!owner || !canReport) throw new Error('Sign in to report a review.');
+		if (owner.scope) {
+			const credentials = await owner.session.credentialsFor(owner.scope);
+			if (!current(owner)) throw new Error('Your account changed. Please try again.');
+			try {
+				return await reportReview(owner.spot, reviewId, reason, credentials, owner.fetcher);
+			} catch (cause) {
+				rejected(owner, cause);
+				throw cause;
+			}
+		}
+		return reportGuestReview(owner.spot, reviewId, reason);
+	}
 	function current(owner: PrivateContext): boolean {
 		return (
 			alive &&
@@ -205,6 +252,7 @@
 		const owner = context;
 		if (!owner || !current(owner) || !owner.scope || access?.kind !== 'student' || mutation) return;
 		const existing = access.own_review;
+		if (existing?.hidden_at) return;
 		mutation = { kind: 'review' };
 		mutationError = null;
 		notice = '';
@@ -342,6 +390,7 @@
 			session,
 			scope: session.scope,
 			fetcher,
+			status: session.status,
 			accountType: session.account?.account_type
 		};
 		untrack(() => {
@@ -352,7 +401,10 @@
 			mutation = null;
 			mutationError = null;
 			notice = '';
+			guestReportAccess = null;
 			if (next.scope) void loadViewer(next);
+			else if (next.status === 'signed-out' || next.status === 'disabled')
+				void loadGuestReportAccess(next);
 		});
 	});
 
@@ -432,7 +484,9 @@
 								</div>
 							{:else}
 								<div class="reviews-actions">
-									<button type="button" onclick={() => (editor = 'edit')}>Edit review</button>
+									{#if !ownReview.hidden_at}
+										<button type="button" onclick={() => (editor = 'edit')}>Edit review</button>
+									{/if}
 									<button type="button" onclick={() => (editor = 'delete')}>Delete review</button>
 								</div>
 							{/if}
@@ -458,6 +512,12 @@
 			</p>
 		{/if}
 	{/key}
+	{#if guestReportAccess?.kind === 'error'}
+		<p class="reviews-error" role="alert">Could not load reporting options.</p>
+		<button type="button" onclick={() => context && loadGuestReportAccess(context)}
+			>Try again for reporting</button
+		>
+	{/if}
 
 	{#if publicState.spot !== spotId || publicState.kind === 'loading'}
 		<p class="reviews-note" role="status">Loading reviews…</p>
@@ -484,6 +544,15 @@
 											: ''}
 										onsave={(body) => saveReply(review.id, body)}
 										ondelete={() => saveReply(review.id, null)}
+									/>
+								{/key}
+							{/if}
+							{#if canReport}
+								{#key context}
+									<ContentReport
+										target="review"
+										limit={guestReportAccess?.kind === 'ready' ? guestReportAccess.limit : 2000}
+										onsubmit={(reason) => report(review.id, reason)}
 									/>
 								{/key}
 							{/if}

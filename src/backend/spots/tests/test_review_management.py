@@ -6,7 +6,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from accounts.models import Account, AccountType
-from spots.models import MAX_REVIEW_BODY, Review, ReviewReply, StudySpot
+from spots.models import MAX_REVIEW_BODY, ListingStatus, Review, ReviewReply, StudySpot
 
 from . import test_reviews as api
 from .test_reviews import REVIEW, account, client_for, reviews_url, spot
@@ -27,6 +27,7 @@ def listing(owner: Account) -> StudySpot:
         id="listing:cafe",
         name="Campus Cafe",
         owner=owner,
+        listing_status=ListingStatus.APPROVED,
         category="cafe",
         borough="Manhattan",
         latitude=40.73,

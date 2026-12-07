@@ -1,9 +1,15 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
-	import { createListing, deleteListing, listOwnedListings, updateListing } from './accounts';
+	import {
+		createListing,
+		deleteListing,
+		listOwnedListings,
+		updateListing,
+		type OwnedListing
+	} from './accounts';
 	import { ApiError, type Fetcher } from './api';
-	import type { ListingDraft, StudySpot } from './contract';
+	import type { ListingDraft } from './contract';
 	import ListingForm from './ListingForm.svelte';
 	import { fieldsFrom, listingChanges, type SubmitResult } from './listing';
 	import type { Session, SessionScope } from './session.svelte';
@@ -11,7 +17,7 @@
 
 	/** `fetcher` is replaceable so a test can answer the listing routes. */
 	let { session, fetcher }: { session: Session; fetcher?: Fetcher } = $props();
-	type Listings = { kind: 'loading' | 'error' } | { kind: 'ready'; items: StudySpot[] };
+	type Listings = { kind: 'loading' | 'error' } | { kind: 'ready'; items: OwnedListing[] };
 	/** At most one listing is being edited, confirmed or deleted at a time. */
 	type Action = { kind: 'idle' } | { kind: 'editing' | 'confirming' | 'deleting'; id: string };
 	let listings = $state<Listings>({ kind: 'loading' });
@@ -50,7 +56,7 @@
 		notice = message;
 	}
 
-	async function remove(spot: StudySpot): Promise<void> {
+	async function remove(spot: OwnedListing): Promise<void> {
 		const scope = session.scope;
 		if (!scope || action.kind === 'deleting') return;
 		action = { kind: 'deleting', id: spot.id };
@@ -77,9 +83,16 @@
 	 * Where a new listing goes: before the first one whose name sorts after it,
 	 * as `GET /listings` orders them, so the list reads the same after a reload.
 	 */
-	function inserted(items: StudySpot[], spot: StudySpot): StudySpot[] {
+	function inserted(items: OwnedListing[], spot: OwnedListing): OwnedListing[] {
 		const at = items.findIndex((item) => item.name.localeCompare(spot.name) > 0);
 		return at === -1 ? [...items, spot] : [...items.slice(0, at), spot, ...items.slice(at)];
+	}
+
+	/** Says when a listing the owner just added or changed is waiting for staff. */
+	function confirmation(verb: 'Added' | 'Saved', spot: OwnedListing): string {
+		return spot.listing_status === 'pending'
+			? `${verb} ${spot.name}. It will be public after staff approves it.`
+			: `${verb} ${spot.name}.`;
 	}
 
 	const CREATE_FAILED: SubmitResult = {
@@ -99,7 +112,7 @@
 			if (listings.kind === 'ready')
 				listings = { kind: 'ready', items: inserted(listings.items, spot) };
 			adding = false;
-			notice = `Added ${spot.name}.`;
+			notice = confirmation('Added', spot);
 			return { kind: 'saved' };
 		} catch (error) {
 			return refusal(error, scope, CREATE_FAILED);
@@ -126,7 +139,7 @@
 		details: []
 	};
 
-	async function save(spot: StudySpot, draft: ListingDraft): Promise<SubmitResult> {
+	async function save(spot: OwnedListing, draft: ListingDraft): Promise<SubmitResult> {
 		const changes = listingChanges(spot, draft);
 		if (Object.keys(changes).length === 0) {
 			action = { kind: 'idle' };
@@ -146,7 +159,7 @@
 				listings = { kind: 'ready', items: inserted(others, updated) };
 			}
 			action = { kind: 'idle' };
-			notice = `Saved ${updated.name}.`;
+			notice = confirmation('Saved', updated);
 			return { kind: 'saved' };
 		} catch (error) {
 			// As when deleting: the server has no such listing of ours any more.
@@ -208,10 +221,18 @@
 								onCancel={() => (action = { kind: 'idle' })}
 							/>
 						{:else}
-							<a href={resolve(`${spotPath(spot.id)}#reviews` as '/')}>
-								<strong>{spot.name}</strong>
-								<span>{place(spot)} · Read reviews</span>
-							</a>
+							{#if spot.listing_status === 'pending'}
+								<div class="pending-listing">
+									<strong>{spot.name}</strong>
+									<span>{place(spot)} · Pending approval</span>
+									<span>Your listing will be public after staff approves it.</span>
+								</div>
+							{:else}
+								<a href={resolve(`${spotPath(spot.id)}#reviews` as '/')}>
+									<strong>{spot.name}</strong>
+									<span>{place(spot)} · Read reviews</span>
+								</a>
+							{/if}
 							{#if failedId === spot.id}
 								<p role="alert" class="error">Could not delete this listing. Please try again.</p>
 							{/if}
@@ -290,7 +311,8 @@
 		padding-block-end: 12px;
 		border-block-start: 1px solid var(--color-border);
 	}
-	a {
+	a,
+	.pending-listing {
 		display: grid;
 		gap: 2px;
 		padding-block: 12px;

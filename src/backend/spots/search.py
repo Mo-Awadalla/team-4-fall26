@@ -310,7 +310,7 @@ def search(query: str, queryset: QuerySet[StudySpot] | None = None) -> QuerySet[
     where a word was found, trigrams by how close it was, and a blend of the two
     would be a figure nobody could reason about.
     """
-    base = StudySpot.objects.all() if queryset is None else queryset
+    base = StudySpot.objects.public() if queryset is None else queryset
     expanded = expand(query)
 
     # The expansion is a hint, not a replacement, so the literal term gets a

@@ -33,6 +33,22 @@ The first `GET /account` after a sign-up creates the account. Its `account_type`
 
 The choice is made once.
 
+## Verify or suspend an account
+
+Open **Accounts** in Django admin to inspect an account's email, verification flag, and account type.
+Auth0 verifies ownership of the email. StudySpot checks the allowed university domains when the
+student completes signup. Staff cannot set the verification flag or change an account's type in
+admin.
+
+To suspend an account, select it and run **Suspend selected accounts**. To restore access, run
+**Reactivate selected accounts**. Grant moderators `accounts.view_account` to open the list and
+`accounts.change_account_activity` to run these actions. The actions do not affect staff or
+superuser accounts.
+
+Suspension blocks subsequent account requests, including requests with a bearer token issued
+before suspension. It does not remove existing posts, reviews, messages, or listings. Use the
+[moderation queue](board.md#reports-and-staff-access) to act on content separately.
+
 ## Student favourites
 
 Only completed student accounts can save, list, or remove favourites. The API checks the stored `account_type` on every operation. A valid login alone is not enough. Business and unfinished accounts receive `409 conflict`. Community guest access does not grant access to favourites.

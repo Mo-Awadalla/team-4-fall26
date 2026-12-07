@@ -19,13 +19,17 @@ from rest_framework.views import APIView
 
 from accounts.authentication import Auth0Authentication
 from accounts.models import Account, AccountType
+from board.models import Report
+from board.reporting import file_report
+from communities.views import CommunitySessionAuthentication
 
-from .models import Review, ReviewReply, StudySpot
+from .models import ListingStatus, Review, ReviewReply, StudySpot
 from .search import expanded_words, search
 from .serializers import (
     Coordinates,
     ListingSerializer,
     NearbySpotSerializer,
+    OwnedListingSerializer,
     ReviewQuerySerializer,
     ReviewReplySerializer,
     ReviewReplyWriteSerializer,
@@ -119,7 +123,7 @@ def campus(value: str) -> Q:
         candidates.append(expanded)
 
     for candidate in candidates:
-        if StudySpot.objects.filter(university__iexact=candidate).exists():
+        if StudySpot.objects.public().filter(university__iexact=candidate).exists():
             return Q(university__iexact=candidate)
 
     partial = Q()
@@ -164,7 +168,7 @@ class SpotListView(APIView):
         offset: int = parameters["offset"]
         near: Coordinates | None = parameters["near"]
 
-        matching = apply_filters(StudySpot.objects.all(), parameters)
+        matching = apply_filters(StudySpot.objects.public(), parameters)
 
         # Counted before ordering by distance and before slicing: the envelope
         # reports the size of the whole result set, and the count needs neither.
@@ -203,7 +207,7 @@ class SpotDetailView(APIView):
 
     def get(self, request: Request, spot_id: str) -> Response:
         try:
-            spot = StudySpot.objects.get(pk=spot_id)
+            spot = StudySpot.objects.public().get(pk=spot_id)
         except StudySpot.DoesNotExist:
             raise NotFound(f"No study spot has the identifier {spot_id!r}.") from None
         return Response(StudySpotSerializer(spot).data)
@@ -228,7 +232,7 @@ class SpotSearchView(APIView):
 
         # Filter first, then rank. The other order would drop the best
         # matches out of a page rather than out of the result set.
-        matching = search(parameters["q"], apply_filters(StudySpot.objects.all(), parameters))
+        matching = search(parameters["q"], apply_filters(StudySpot.objects.public(), parameters))
 
         total = matching.count()
         items = StudySpotSerializer(matching[offset : offset + limit], many=True).data
@@ -281,7 +285,7 @@ class SpotFacetsView(APIView):
         query.is_valid(raise_exception=True)
         parameters = query.validated_data
 
-        base = StudySpot.objects.all()
+        base = StudySpot.objects.public()
         if parameters.get("q"):
             # Matched through a subquery rather than by counting the ranked
             # queryset directly. Grouping over it would pull search()'s
@@ -289,7 +293,7 @@ class SpotFacetsView(APIView):
             # every row on its own; the subquery keeps the ranking where it
             # belongs and leaves a plain set of rows to aggregate.
             ranked = search(parameters["q"], base).order_by().values("pk")
-            base = StudySpot.objects.filter(pk__in=ranked)
+            base = base.filter(pk__in=ranked)
 
         def narrow(excluding: str) -> QuerySet[StudySpot]:
             """``base`` with every filter applied except ``excluding``."""
@@ -364,27 +368,38 @@ class ListingListView(APIView):
 
     def get(self, request: Request) -> Response:
         listings = StudySpot.objects.filter(owner=business_account(request))
-        return Response({"items": StudySpotSerializer(listings, many=True).data})
+        return Response({"items": OwnedListingSerializer(listings, many=True).data})
 
     def post(self, request: Request) -> Response:
         account = business_account(request)
         serializer = ListingSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        spot = serializer.save(id=f"{LISTING_ID_PREFIX}:{uuid.uuid4().hex}", owner=account)
-        return Response(StudySpotSerializer(spot).data, status=status.HTTP_201_CREATED)
+        spot = serializer.save(
+            id=f"{LISTING_ID_PREFIX}:{uuid.uuid4().hex}",
+            owner=account,
+            listing_status=ListingStatus.PENDING,
+        )
+        return Response(OwnedListingSerializer(spot).data, status=status.HTTP_201_CREATED)
 
 
+@method_decorator(never_cache, name="dispatch")
 class ListingDetailView(APIView):
     """``PATCH`` and ``DELETE /listings/{id}`` -- one of the caller's own listings."""
 
     authentication_classes = [Auth0Authentication]
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def patch(self, request: Request, spot_id: str) -> Response:
-        spot = owned_listing(request, spot_id)
+        spot = owned_listing(request, spot_id, for_update=True)
         serializer = ListingSerializer(spot, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        return Response(StudySpotSerializer(serializer.save()).data)
+        changed = any(
+            getattr(spot, field) != value for field, value in serializer.validated_data.items()
+        )
+        if changed:
+            spot = serializer.save(listing_status=ListingStatus.PENDING)
+        return Response(OwnedListingSerializer(spot).data)
 
     @transaction.atomic
     def delete(self, request: Request, spot_id: str) -> Response:
@@ -419,7 +434,9 @@ def violated_constraint(error: IntegrityError) -> str | None:
 
 def review_spot(spot_id: str, *, for_update: bool = False) -> StudySpot:
     """Mutations take the parent lock so listing deletion sees every committed child."""
-    spots = StudySpot.objects.select_for_update() if for_update else StudySpot.objects
+    spots = StudySpot.objects.public()
+    if for_update:
+        spots = spots.select_for_update()
     try:
         return spots.get(pk=spot_id)
     except StudySpot.DoesNotExist:
@@ -446,11 +463,11 @@ class SpotReviewsView(APIView):
         limit: int = query.validated_data["limit"]
         offset: int = query.validated_data["offset"]
 
-        if not StudySpot.objects.filter(pk=spot_id).exists():
+        if not StudySpot.objects.public().filter(pk=spot_id).exists():
             raise NotFound(f"No study spot has the identifier {spot_id!r}.")
 
         reviews = (
-            Review.objects.filter(spot_id=spot_id)
+            Review.objects.filter(spot_id=spot_id, hidden_at__isnull=True)
             .select_related("author", "reply")
             .order_by("-created_at", "-id")
         )
@@ -523,9 +540,15 @@ class SpotOwnReviewView(APIView):
         account = student_account(request)
         spot = review_spot(spot_id, for_update=True)
         try:
-            review = Review.objects.select_related("author", "reply").get(spot=spot, author=account)
+            review = (
+                Review.objects.select_for_update(of=("self",))
+                .select_related("author", "reply")
+                .get(spot=spot, author=account)
+            )
         except Review.DoesNotExist:
             raise NotFound("You have not reviewed this study spot.") from None
+        if review.hidden_at is not None:
+            raise PermissionDenied("A hidden review cannot be edited. You can delete it.")
         serializer = ReviewWriteSerializer(review, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         return Response(ReviewSerializer(serializer.save()).data)
@@ -545,8 +568,12 @@ class SpotReviewReplyView(APIView):
 
     def review(self, request: Request, spot_id: str, review_id: int) -> Review:
         spot = owned_listing(request, spot_id, for_update=True)
+        if not StudySpot.objects.public().filter(pk=spot.pk).exists():
+            raise NotFound("This study spot is not publicly available.")
         try:
-            return Review.objects.get(pk=review_id, spot=spot)
+            return Review.objects.select_for_update().get(
+                pk=review_id, spot=spot, hidden_at__isnull=True
+            )
         except Review.DoesNotExist:
             raise NotFound("No review has that identifier on this study spot.") from None
 
@@ -571,3 +598,39 @@ class SpotReviewReplyView(APIView):
         review = self.review(request, spot_id, review_id)
         ReviewReply.objects.filter(review=review).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@method_decorator(never_cache, name="dispatch")
+class SpotReviewReportView(APIView):
+    authentication_classes = [Auth0Authentication, CommunitySessionAuthentication]
+
+    def initial(self, request: Request, *args, **kwargs) -> None:
+        request.board_session_user = request._request.user
+        super().initial(request, *args, **kwargs)
+
+    @transaction.atomic
+    def post(self, request: Request, spot_id: str, review_id: int) -> Response:
+        spot = review_spot(spot_id, for_update=True)
+        try:
+            review = (
+                Review.objects.select_for_update(of=("self",))
+                .select_related("author")
+                .get(pk=review_id, spot=spot, hidden_at__isnull=True)
+            )
+        except Review.DoesNotExist:
+            raise NotFound("No review has that identifier on this study spot.") from None
+        scores = ", ".join(
+            f"{field}: {getattr(review, field)}/5"
+            for field in ("rating", "noise", "wifi", "seating", "outlets")
+            if getattr(review, field) is not None
+        )
+        return file_report(
+            request,
+            kind=Report.TargetKind.REVIEW,
+            target_id=review.pk,
+            title=f"Review of {spot.name}",
+            body=f"{scores}\n\n{review.body}",
+            author_name=review.author.username or "Student",
+            author_kind=AccountType.STUDENT,
+            author_user_id=review.author.user_id,
+        )

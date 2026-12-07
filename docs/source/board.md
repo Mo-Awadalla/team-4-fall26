@@ -24,11 +24,17 @@ A post has up to ten distinct tags. Subject and university tags accept text rath
 
 A study-spot tag identifies an actual API study spot. Its ID and display label are stored with the board, not linked by a cascading foreign key. Imported study spots are deleted and recreated during a dataset refresh. This storage keeps the discussion's tags intact through that refresh.
 
-If a tagged spot disappears, the existing tag retains its saved label and is marked unavailable. An author can still edit the discussion without removing that tag. Attaching a missing spot as a new tag is rejected.
+If an imported spot disappears, the existing tag retains its saved label and is marked unavailable.
+Pending business listings do not appear in tags or suggestions. Attaching an unavailable spot as a
+new tag is rejected.
 
 Keyword search matches post titles and bodies without case sensitivity. It does not search comments. Subject, university, study-spot, and post-kind filters combine with the keyword using AND. An unknown, well-formed tag produces an empty result rather than a validation error.
 
-Posts are ordered by descending ID. The `before` cursor selects older posts. Comments are ordered by ascending ID, and `after` selects later comments. Both collections default to 20 results and accept a `limit` from 1 to 50. Each response is `{items, has_more}`. Editing does not move a post to the top of the feed.
+Staff-pinned posts appear before other posts. Each group is ordered by descending ID, and search and
+tag filters apply to both groups. For the next page, use `before=1:<id>` if the last post has
+`is_pinned: true`, or `before=0:<id>` otherwise. A numeric `before` still filters by ID alone.
+Comments are ordered by ascending ID, and `after` selects later comments. Both collections default
+to 20 results and accept a `limit` from 1 to 50. Each response is `{items, has_more}`.
 
 ## API routes
 
@@ -67,7 +73,10 @@ Required text needs a visible base character. Whitespace, invisible fillers, for
 
 PATCH accepts writable fields only. Omitted fields retain their values. A supplied tag array replaces the post's tags. Authorship, ownership flags, reporter identity, and report snapshots are never accepted from clients.
 
-Post responses contain `id`, `kind`, `title`, `body`, `tags`, `author`, timestamps, `comment_count`, and the current viewer's edit, delete, and report capabilities. Comment responses contain their post ID, body, public author, timestamps, and capabilities. Neither includes account emails, Auth0 subjects, internal author IDs, guest session identifiers, or private reports.
+Post responses contain `id`, `kind`, `title`, `body`, `tags`, `author`, timestamps, `comment_count`,
+`is_pinned`, and the current viewer's edit, delete, and report capabilities. Comment responses
+contain their post ID, body, public author, timestamps, and capabilities. Neither includes account
+emails, Auth0 subjects, internal author IDs, guest session identifiers, or private reports.
 
 Unsafe session requests require a valid CSRF token. Auth0 bearer requests use the existing token verifier. Every board response uses `Cache-Control: private, no-store` because capabilities depend on the requester. Validation errors use the shared API envelope and status `422`. Missing authentication returns `401`, forbidden operations return `403`, and missing resources return `404`.
 
@@ -75,9 +84,32 @@ Unsafe session requests require a valid CSRF token. Auth0 bearer requests use th
 
 Reporting sends the reason privately to staff. A repeated report from the same author for the same target returns the existing receipt rather than adding another report. The first report preserves the original content and attribution. Public responses do not reveal report reasons, reporter identities, or report counts.
 
-Reports are reviewed through the existing Django admin at `/admin/board/report/` on the backend origin. The queue requires an active staff user with the relevant Django model permissions. Report evidence is read-only. The review action records the reviewer and review time. Report evidence survives edits and deletion of the reported content.
+On the backend origin, open **Board > Reports** in Django admin at `/admin/board/report/`. The queue
+starts with pending reports on board posts, comments, reviews, channel messages, and direct messages.
+Grant active staff `board.view_report` to read reports and `board.change_report` to run queue
+actions. Chat evidence also requires `board.view_chat_report`. Evidence stays read-only and
+survives edits or removal of the target.
 
-The admin defaults to enabled only in debug mode. Deployments must explicitly configure `DJANGO_ENABLE_ADMIN=true` and authorized staff access before relying on this review queue. This feature does not enable production admin or deploy the service.
+To close a report without changing the content, run **Mark selected reports reviewed**. To act on
+the target, run **Hide reported content and mark reviewed**. Both actions require change permission
+for the target. For channel messages and DMs, grant `communities.change_message` and
+`communities.change_directmessage` respectively. Delete permissions do not grant these actions.
+
+Hidden messages show a placeholder to participants and do not appear in search, pins, or
+notifications. Participants cannot download their attachments while they are hidden. To restore
+a message, filter the report queue to **Reviewed**, select its report, and run **Restore reported
+messages**. Restoration preserves the original text and attachments. Use **History** on the
+report to see who restored the message and when. The queue cannot purge a message or restore
+a message deleted through the chat API. Restore posts, comments, and reviews from their own
+admin lists.
+
+To highlight a FAQ, open **Board > Posts** and run **Pin selected posts**. Use **Unpin selected
+posts** to remove the pin. Hiding a post or changing its content removes the pin.
+
+The admin is enabled by default only in debug mode. For deployments, configure
+`DJANGO_ENABLE_ADMIN=true` and provision staff accounts with the permissions they need. Use the
+backend origin for admin, not the frontend's `/api` proxy. Deploying the code does not enable admin
+or give staff accounts new permissions by default.
 
 ## Browser failures
 

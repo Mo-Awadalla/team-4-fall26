@@ -190,6 +190,10 @@ aws-migrate:
     aws lambda invoke --function-name "$({{tf}} output -raw manage_function_name)" \
       --payload '{"command":"migrate"}' --cli-binary-format raw-in-base64-out /dev/stdout
 
+# Create the first Django administrator through the management Lambda.
+aws-bootstrap-admin:
+    PYTHONPATH=src/backend uv run --project src/backend --frozen python infra/scripts/bootstrap-admin.py "$({{tf}} output -raw manage_function_name)"
+
 # Replace deployed spots from the bundled snapshot. Absent IDs lose favourites.
 aws-load:
     aws lambda invoke --function-name "$({{tf}} output -raw manage_function_name)" \

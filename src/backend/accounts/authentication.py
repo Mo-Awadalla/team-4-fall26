@@ -24,7 +24,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.request import Request
 
 from .models import Account
@@ -158,6 +158,8 @@ def account_for(identity: Identity) -> Account:
     """Find or create the account ``identity`` belongs to, refreshed from it."""
     with transaction.atomic():
         user, _ = get_user_model().objects.get_or_create(username=identity.subject)
+        if not user.is_active:
+            raise PermissionDenied("This account is suspended.")
         account, created = Account.objects.select_for_update().get_or_create(
             user=user,
             defaults={
@@ -220,7 +222,10 @@ class Auth0Authentication(BaseAuthentication):
         except jwt.PyJWKClientError as error:
             raise AuthenticationFailed("The signing keys could not be loaded.") from error
 
-        return account_for(identity).user, identity
+        user = account_for(identity).user
+        if not user.is_active:
+            raise PermissionDenied("This account is suspended.")
+        return user, identity
 
     def authenticate_header(self, request: Request) -> str:
         # Present, so DRF answers a missing or bad token with 401 rather than 403.

@@ -29,6 +29,7 @@ class Authored(models.Model):
     author_name = models.CharField(max_length=200)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    hidden_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         abstract = True
@@ -51,9 +52,11 @@ class Post(Authored):
     title = models.CharField(max_length=160)
     body = models.TextField(max_length=10000)
     tags = models.ManyToManyField("Tag", through="PostTag", related_name="posts")
+    is_pinned = models.BooleanField(default=False, db_default=False)
 
     class Meta(Authored.Meta):
-        ordering = ["-id"]
+        ordering = ["-is_pinned", "-id"]
+        indexes = [models.Index(fields=["-is_pinned", "-id"], name="board_post_pin_page")]
         constraints = [
             *Authored.Meta.constraints,
             models.CheckConstraint(
@@ -117,18 +120,35 @@ class Report(models.Model):
     class TargetKind(models.TextChoices):
         POST = "post", "Post"
         COMMENT = "comment", "Comment"
+        REVIEW = "review", "Review"
+        CHANNEL_MESSAGE = "channel_message", "Channel message"
+        DIRECT_MESSAGE = "direct_message", "Direct message"
+
+    class ReporterKind(models.TextChoices):
+        GUEST = "guest", "Guest"
+        STUDENT = "student", "Student"
+        BUSINESS = "business", "Business"
+        USER = "user", "User"
 
     target_kind = models.CharField(max_length=16, choices=TargetKind.choices)
     target_id = models.PositiveBigIntegerField()
     target_title = models.CharField(max_length=160, blank=True)
     target_body = models.TextField()
-    target_author_kind = models.CharField(max_length=16, choices=AuthorKind.choices)
+    target_author_kind = models.CharField(
+        max_length=16, choices=[*AuthorKind.choices, ("account", "Account"), ("user", "User")]
+    )
     target_author_name = models.CharField(max_length=200)
+    target_author_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     reporter_account = models.ForeignKey(
         "accounts.Account", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    reporter_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     reporter_guest_id = models.CharField(max_length=64, blank=True, default="")
-    reporter_kind = models.CharField(max_length=16, choices=AuthorKind.choices)
+    reporter_kind = models.CharField(max_length=16, choices=ReporterKind.choices)
     reporter_name = models.CharField(max_length=200)
     reason = models.TextField(max_length=2000)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -137,20 +157,45 @@ class Report(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
 
+    objects = models.Manager()
+
     class Meta:
         ordering = ["-id"]
+        permissions = [
+            ("view_chat_report", "Can view reported chat-message evidence"),
+        ]
         constraints = [
             models.CheckConstraint(
-                condition=ownership_constraint("reporter"), name="board_report_stamp"
+                condition=(
+                    ownership_constraint("reporter")
+                    & ~models.Q(reporter_kind="guest", reporter_user__isnull=False)
+                )
+                | models.Q(
+                    reporter_kind="user", reporter_account__isnull=True, reporter_guest_id=""
+                ),
+                name="board_report_stamp",
             ),
             models.CheckConstraint(
-                condition=models.Q(target_kind__in=["post", "comment"]),
+                condition=models.Q(
+                    target_kind__in=[
+                        "post",
+                        "comment",
+                        "review",
+                        "channel_message",
+                        "direct_message",
+                    ]
+                ),
                 name="board_report_target_kind",
             ),
             models.UniqueConstraint(
                 fields=["target_kind", "target_id", "reporter_account"],
                 condition=models.Q(reporter_account__isnull=False),
                 name="board_report_account_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["target_kind", "target_id", "reporter_user"],
+                condition=models.Q(reporter_user__isnull=False),
+                name="board_report_user_unique",
             ),
             models.UniqueConstraint(
                 fields=["target_kind", "target_id", "reporter_guest_id"],

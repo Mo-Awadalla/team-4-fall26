@@ -188,7 +188,9 @@ def test_auth0_identity_is_not_replaced_with_a_guest(settings, monkeypatch, draf
     assert response.data["author"] == {"kind": "student", "name": "BearerStudent"}
     user.is_active = False
     user.save(update_fields=["is_active"])
-    assert client.get("/board/access").data["viewer"] == "inactive"
+    suspended = client.get("/board/access")
+    assert suspended.status_code == 403
+    assert suspended.data["error"]["message"] == "This account is suspended."
     assert client.post("/board/posts", draft, format="json").status_code == 403
 
 

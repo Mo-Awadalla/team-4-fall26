@@ -171,7 +171,9 @@ resource "aws_lambda_function" "manage" {
   reserved_concurrent_executions = var.manage_reserved_concurrency
 
   environment {
-    variables = local.lambda_environment
+    variables = merge(local.lambda_environment, {
+      DJANGO_ADMIN_BOOTSTRAP = tostring(var.django_admin_bootstrap)
+    })
   }
 
   vpc_config {

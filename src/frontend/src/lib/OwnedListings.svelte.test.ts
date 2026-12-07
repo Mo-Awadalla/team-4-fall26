@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 
 import OwnedListings from './OwnedListings.svelte';
-import type { Account, StudySpot } from './contract';
+import type { OwnedListing } from './accounts';
+import type { Account } from './contract';
 import { Session, type AuthClient } from './session.svelte';
 
 const CONFIG = { enabled: true, domain: 'x.auth0.com', client_id: 'spa', audience: 'api' };
@@ -22,7 +23,7 @@ const ACCOUNT: Account = {
 	business_name: 'Grumpy Coffee',
 	created_at: '2026-10-27T12:00:00Z'
 };
-const SPOT: StudySpot = {
+const SPOT: OwnedListing = {
 	id: 'listing:grumpy',
 	name: 'Grumpy Coffee',
 	category: 'cafe',
@@ -43,9 +44,10 @@ const SPOT: StudySpot = {
 	outdoor_seating: false,
 	indoor_seating: null,
 	venue_wifi: null,
-	opening_hours: null
+	opening_hours: null,
+	listing_status: 'approved'
 };
-const OTHER: StudySpot = { ...SPOT, id: 'listing:other', name: 'Other Cafe' };
+const OTHER: OwnedListing = { ...SPOT, id: 'listing:other', name: 'Other Cafe' };
 
 function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -64,16 +66,17 @@ function failure(status: number): Response {
  *
  * `GET /listings` answers `items`; `onDelete` answers each
  * `DELETE /listings/{id}`, `onPost` each `POST /listings` and `onPatch` each
- * `PATCH /listings/{id}`. Every request the listing routes see is recorded as
+ * `PATCH /listings/{id}`. As the API does, a new or changed listing comes back
+ * pending approval. Every request the listing routes see is recorded as
  * `METHOD path`, and every body posted or patched is kept.
  */
 async function setup({
 	items = [SPOT, OTHER],
 	onDelete = () => new Response(null, { status: 204 }),
-	onPost = (body) => json({ ...SPOT, ...body, id: 'listing:new' }, 201),
-	onPatch = (body) => json({ ...items[0], ...body })
+	onPost = (body) => json({ ...SPOT, ...body, id: 'listing:new', listing_status: 'pending' }, 201),
+	onPatch = (body) => json({ ...items[0], ...body, listing_status: 'pending' })
 }: {
-	items?: StudySpot[];
+	items?: OwnedListing[];
 	onDelete?: () => Promise<Response> | Response;
 	onPost?: (body: Record<string, unknown>) => Response;
 	onPatch?: (body: Record<string, unknown>) => Response;
@@ -223,7 +226,9 @@ describe('adding a listing', () => {
 		await fillForm('Midtown Beans');
 		await page.getByRole('button', { name: 'Add listing' }).click();
 
-		await expect.element(page.getByRole('status')).toHaveTextContent('Added Midtown Beans.');
+		await expect
+			.element(page.getByRole('status'))
+			.toHaveTextContent('Added Midtown Beans. It will be public after staff approves it.');
 		await expect.element(page.getByRole('form', { name: 'Add a listing' })).not.toBeInTheDocument();
 		expect(posted).toEqual([
 			{
@@ -240,6 +245,16 @@ describe('adding a listing', () => {
 				opening_hours: null
 			}
 		]);
+		await expect
+			.element(
+				item('Midtown Beans').getByText('Your listing will be public after staff approves it.')
+			)
+			.toBeVisible();
+		await expect.element(page.getByRole('link', { name: /Midtown Beans/ })).not.toBeInTheDocument();
+		await expect.element(item('Midtown Beans').getByRole('button', { name: 'Edit' })).toBeVisible();
+		await expect
+			.element(item('Midtown Beans').getByRole('button', { name: 'Delete' }))
+			.toBeVisible();
 		const names = page
 			.getByRole('listitem')
 			.elements()
@@ -305,7 +320,7 @@ describe('adding a listing', () => {
 });
 
 /** A listing stored outside the city box, as the API alone could have made it. */
-const STRAY: StudySpot = {
+const STRAY: OwnedListing = {
 	...SPOT,
 	id: 'listing:stray',
 	name: 'Faraway Cafe',
@@ -338,7 +353,15 @@ describe('editing a listing', () => {
 		await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Zesty Coffee');
 		await page.getByRole('button', { name: 'Save changes' }).click();
 
-		await expect.element(page.getByRole('status')).toHaveTextContent('Saved Zesty Coffee.');
+		await expect
+			.element(page.getByRole('status'))
+			.toHaveTextContent('Saved Zesty Coffee. It will be public after staff approves it.');
+		await expect
+			.element(
+				item('Zesty Coffee').getByText('Your listing will be public after staff approves it.')
+			)
+			.toBeVisible();
+		await expect.element(page.getByRole('link', { name: /Zesty Coffee/ })).not.toBeInTheDocument();
 		await expect
 			.element(page.getByRole('heading', { name: 'Edit listing' }))
 			.not.toBeInTheDocument();
@@ -369,7 +392,9 @@ describe('editing a listing', () => {
 
 		await rename('Faraway Cafe', 'Faraway Coffee');
 
-		await expect.element(page.getByRole('status')).toHaveTextContent('Saved Faraway Coffee.');
+		await expect
+			.element(page.getByRole('status'))
+			.toHaveTextContent('Saved Faraway Coffee. It will be public after staff approves it.');
 		expect(patched).toEqual([{ name: 'Faraway Coffee' }]);
 	});
 

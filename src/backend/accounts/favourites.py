@@ -53,7 +53,9 @@ class FavouriteListView(FavouriteView):
         limit: int = query.validated_data["limit"]
         offset: int = query.validated_data["offset"]
 
-        matching = Favourite.objects.filter(account=request.user.account).select_related("spot")
+        matching = Favourite.objects.filter(
+            account=request.user.account, spot__in=StudySpot.objects.public()
+        ).select_related("spot")
         total = matching.count()
         spots = [favourite.spot for favourite in matching[offset : offset + limit]]
         items = StudySpotSerializer(spots, many=True).data
@@ -76,7 +78,7 @@ class FavouriteDetailView(FavouriteView):
         with transaction.atomic():
             try:
                 # Serialize with refreshes before creating the foreign-key relationship.
-                spot = StudySpot.objects.select_for_update().get(pk=spot_id)
+                spot = StudySpot.objects.public().select_for_update().get(pk=spot_id)
             except StudySpot.DoesNotExist:
                 raise NotFound(f"No study spot has the identifier {spot_id!r}.") from None
             Favourite.objects.get_or_create(account=request.user.account, spot=spot)

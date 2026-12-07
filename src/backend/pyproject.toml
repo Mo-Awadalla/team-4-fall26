@@ -74,7 +74,9 @@ include = [
     "board/tests/conftest.py",
     "board/tests/test_access.py",
     "board/tests/test_discussions.py",
+    "board/tests/test_moderation.py",
     "board/tests/test_reports.py",
+    "board/tests/test_shared_reporting.py",
 ]
 
 [tool.ty.overrides.rules]

@@ -9,6 +9,10 @@ urlpatterns = [
     path("communities/<int:community_id>/presence", presence.CommunityMembers.as_view()),
     path("communities/access", views.CommunityAccess.as_view()),
     path("dms/<int:conversation_id>/messages/search", dm_views.DirectSearch.as_view()),
+    path(
+        "dms/<int:conversation_id>/messages/<int:message_id>/reports",
+        dm_views.DirectMessageReport.as_view(),
+    ),
     path("dms/<int:conversation_id>/messages/<int:message_id>/pin", dm_views.DirectPin.as_view()),
     path("dms/<int:conversation_id>/pins", dm_views.DirectPins.as_view()),
     path(
@@ -63,6 +67,10 @@ urlpatterns = [
     ),
     path("communities/<int:community_id>/channels/<int:channel_id>", views.ChannelDetail.as_view()),
     path("communities/<int:community_id>/messages/search", message_views.MessageSearch.as_view()),
+    path(
+        "communities/<int:community_id>/channels/<int:channel_id>/messages/<int:message_id>/reports",
+        message_views.MessageReport.as_view(),
+    ),
     path(
         "communities/<int:community_id>/channels/<int:channel_id>/messages",
         message_views.Messages.as_view(),

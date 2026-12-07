@@ -277,6 +277,12 @@ variable "django_enable_admin" {
   default     = false
 }
 
+variable "django_admin_bootstrap" {
+  description = "Temporarily allow the management Lambda to create the first Django administrator."
+  type        = bool
+  default     = false
+}
+
 # -- Accounts ------------------------------------------------------------------
 
 variable "accounts_enabled" {

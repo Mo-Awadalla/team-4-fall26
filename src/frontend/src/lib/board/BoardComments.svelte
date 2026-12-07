@@ -11,7 +11,7 @@
 		type BoardAccess,
 		type BoardComment
 	} from '$lib/board';
-	import BoardReport from './BoardReport.svelte';
+	import ContentReport from '$lib/ContentReport.svelte';
 
 	let {
 		postId,
@@ -186,7 +186,7 @@
 							>{/if}
 					</div>
 					{#if comment.can_report && access?.can_report}
-						<BoardReport
+						<ContentReport
 							target="comment"
 							limit={access.limits.reason}
 							onsubmit={(reason) => reportBoardComment(comment.id, reason)}

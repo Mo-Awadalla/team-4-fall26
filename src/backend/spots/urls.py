@@ -18,6 +18,7 @@ from .views import (
     SpotListView,
     SpotOwnReviewView,
     SpotReviewReplyView,
+    SpotReviewReportView,
     SpotReviewsView,
     SpotReviewViewerView,
     SpotSearchView,
@@ -49,5 +50,10 @@ urlpatterns = [
         "spots/<str:spot_id>/reviews/<int:review_id>/reply",
         SpotReviewReplyView.as_view(),
         name="spot-review-reply",
+    ),
+    path(
+        "spots/<str:spot_id>/reviews/<int:review_id>/reports",
+        SpotReviewReportView.as_view(),
+        name="spot-review-report",
     ),
 ]
