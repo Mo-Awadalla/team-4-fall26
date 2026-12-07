@@ -233,6 +233,7 @@ topic, selected study spot, and nearby profile study spots using a one-time brow
 People tab links to public student profiles and starts direct conversations through the existing
 community DM service. Public profile responses never include email or Auth0 identifiers.
 
-The authenticated `/people` directory accepts `offset` values from 0 through 100000. Larger values return `422 validation_error`.
+The authenticated `/people` directory accepts `offset` values from 0 through 100000. Larger
+values return `422 validation_error`.
 
 Each will add fields to `Account` or a model beside it. Logging in will not change.

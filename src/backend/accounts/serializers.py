@@ -191,3 +191,18 @@ def username_problem(username: str, exclude: Account | None = None) -> tuple[str
 
 class StudentDirectoryPagination(serializers.Serializer):
     offset = offset_field()
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        if "offset" in data:
+            try:
+                offset = int(data["offset"])
+            except (TypeError, ValueError) as error:
+                raise serializers.ValidationError(
+                    {"offset": "Offset must be a non-negative integer."}
+                ) from error
+            if offset < 0:
+                raise serializers.ValidationError(
+                    {"offset": "Offset must be a non-negative integer."}
+                )
+            data = {"offset": offset}
+        return super().to_internal_value(data)
