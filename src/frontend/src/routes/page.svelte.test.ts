@@ -331,6 +331,48 @@ describe('the filter counts', () => {
 		expect(latest.parameters.get('borough')).toBe('Bronx');
 	});
 
+	it('keeps Borough and Type selected when their facets disappear', async () => {
+		const fetch = globalThis.fetch;
+		globalThis.fetch = (input, init) => {
+			const url = new URL(String(input), window.location.origin);
+			if (url.searchParams.get('no_purchase_needed') !== 'true') return fetch(input, init);
+			if (url.pathname === '/api/spots/facets') {
+				return Promise.resolve(
+					json({
+						...FACETS,
+						boroughs: [],
+						categories: [{ value: 'public_library', count: 42 }]
+					})
+				);
+			}
+			if (url.pathname === '/api/spots') {
+				return Promise.resolve(
+					json({
+						items: [],
+						pagination: { limit: 20, offset: 0, count: 0, total: 0, has_more: false }
+					})
+				);
+			}
+			return fetch(input, init);
+		};
+		renderHome();
+		await openFilters();
+		const borough = page.getByLabelText(/^Borough/);
+		const category = page.getByLabelText(/^Type/);
+		const cost = page.getByLabelText(/^Cost policy/);
+		await borough.selectOptions('Manhattan');
+		await category.selectOptions('academic_library');
+		await cost.selectOptions('Free');
+
+		await expect.element(page.getByText('No places match these filters.')).toBeInTheDocument();
+		await expect
+			.element(category.getByRole('option', { name: 'Public library (42)' }))
+			.toBeInTheDocument();
+		expect((borough.element() as HTMLSelectElement).value).toBe('Manhattan');
+		expect((category.element() as HTMLSelectElement).value).toBe('academic_library');
+		expect((cost.element() as HTMLSelectElement).value).toBe('true');
+	});
+
 	it('are refetched for the search as well', async () => {
 		renderHome();
 
