@@ -143,7 +143,7 @@ Results are ordered by name, then by identifier. Because the identifier is uniqu
 | `near_lng` | number | — | Longitude to order by distance from, between -180 and 180. Requires `near_lat`. |
 | `near_neighborhood` | string | — | Order by distance from the mean position of this neighborhood's spots. Case-insensitive exact match. Cannot be combined with `near_lat` and `near_lng`. |
 | `limit` | integer | `20` | Page size, between 1 and 100. |
-| `offset` | integer | `0` | Rows to skip before the page starts. |
+| `offset` | integer | `0` | Rows to skip before the page starts, 0 to 100000. |
 
 Filters combine with AND. Text filters are trimmed, must not be blank, and are limited to 120 characters. A `borough` value is also normalized for internal spacing, so `?borough=brooklyn` and `?borough=  Staten   Island ` both resolve.
 
@@ -228,7 +228,7 @@ Returns the same `items` and `pagination` envelope as [Listing study spots](#lis
 | Parameter | Type | Default | Behavior |
 |---|---|---|---|
 | `limit` | integer | `20` | Page size, between 1 and 100. |
-| `offset` | integer | `0` | Nonnegative number of favourites to skip. |
+| `offset` | integer | `0` | Number of favourites to skip, 0 to 100000. |
 
 These are the only supported query parameters. Malformed, out-of-range, or unknown parameters return `422 validation_error`. `total` counts this account's favourites, `count` counts this page's items, and `has_more` is true when `offset + count < total`.
 
@@ -299,7 +299,7 @@ Public. Returns the `items` and `pagination` fields from [Listing study spots](#
 plus `summary.average_rating`. The count and overall average include only visible reviews,
 regardless of page size. The average is `null` when a spot has no visible reviews.
 
-The only query parameters are `limit` (1 to 100, default 20) and `offset` (default 0). The API returns `422 validation_error` for an unknown parameter or out-of-range value, and `404 not_found` for an unknown spot.
+The only query parameters are `limit` (1 to 100, default 20) and `offset` (0 to 100000, default 0). The API returns `422 validation_error` for an unknown parameter or out-of-range value, and `404 not_found` for an unknown spot.
 
 Reviews are newest first, ordered by descending creation time and then descending review ID. `author.username` is `null` when the account has no username. A review never includes the author's email address.
 

@@ -19,6 +19,7 @@ from .models import (
     LISTING_CATEGORIES,
     MAX_FILTER_LENGTH,
     MAX_LIMIT,
+    MAX_OFFSET,
     Borough,
     Review,
     ReviewReply,
@@ -273,7 +274,8 @@ def offset_field() -> serializers.IntegerField:
         required=False,
         default=0,
         min_value=0,
-        help_text="Rows to skip before this page.",
+        max_value=MAX_OFFSET,
+        help_text=f"Rows to skip before this page, 0 to {MAX_OFFSET}.",
     )
 
 

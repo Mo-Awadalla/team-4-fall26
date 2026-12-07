@@ -4,6 +4,8 @@ The static `/communities` page discovers public groups through the Django API. C
 
 All community paths have no trailing slash. `GET /communities?q=&limit=&offset=` is public while guest access is on, and requires an active account when it is off. Community details, members and channels follow the same rule. The list returns `{items, has_more}` with a default page size of 20 and maximum of 50. `mine=true` shows communities joined or owned by the current account or browser session. Member listings page account members in `items` and active guest members in `guest_items`, with separate continuation flags and a `guest_count`. Guest identities are shown as stable pseudonyms; their session IDs are never returned.
 
+Community and member list `offset` values run from 0 to 100000. Larger values return `422 validation_error`. A NUL character in the community search term also returns `422 validation_error`.
+
 With guest access on, joining, leaving, and invite redemption support guest sessions. Browser sessions identify guest members and owners of existing guest-created groups. Session writes require a CSRF token. Guest memberships expire with their session and stop counting after expiry. Visitors can join up to 100 communities in one session. Clearing site cookies loses guest ownership and membership; a future claim flow can transfer them to an account. Guest creators manage channels, invitations and moderation through the same permission policy as account owners. Auth0 bearer tokens supply `request.user` for signed-in account actions; foreign keys use `settings.AUTH_USER_MODEL`. StudySpot admins must be marked `is_staff`. No client-supplied actor or role is trusted.
 
 | Route | Method | Rule |

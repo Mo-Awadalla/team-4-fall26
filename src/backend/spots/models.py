@@ -22,6 +22,9 @@ from django.db.models.functions import Upper
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
 
+#: Maximum row offset accepted by paginated list endpoints.
+MAX_OFFSET = 100_000
+
 #: Filter values are trimmed, must not be blank, and are bounded.
 MAX_FILTER_LENGTH = 120
 

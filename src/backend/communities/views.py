@@ -21,6 +21,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from accounts.authentication import Auth0Authentication
+from spots.serializers import offset_field
 
 from . import services
 from .guest_names import guest_name
@@ -157,7 +158,7 @@ def summary(community: Community, user: object, role: str | None = None) -> dict
 def page(request: Request) -> tuple[int, int]:
     class Page(serializers.Serializer):
         limit = serializers.IntegerField(default=20, min_value=1, max_value=50)
-        offset = serializers.IntegerField(default=0, min_value=0)
+        offset = offset_field()
 
     parsed = Page(data=request.query_params)
     parsed.is_valid(raise_exception=True)
@@ -179,9 +180,19 @@ class CommunityList(CommunityView):
             actor(request)
         get_token(request._request)
         limit, offset = page(request)
-        query = request.query_params.get("q", "").strip()
-        if len(query) > 100:
-            raise serializers.ValidationError({"q": "Search must be at most 100 characters."})
+
+        class Search(serializers.Serializer):
+            # A CharField also rejects NUL, which Postgres cannot compare.
+            q = serializers.CharField(
+                default="",
+                allow_blank=True,
+                max_length=100,
+                error_messages={"max_length": "Search must be at most 100 characters."},
+            )
+
+        parsed_search = Search(data=request.query_params)
+        parsed_search.is_valid(raise_exception=True)
+        query = parsed_search.validated_data["q"]
         mine = request.query_params.get("mine")
         if mine not in {None, "true", "false"}:
             raise serializers.ValidationError({"mine": "Use true or false."})

@@ -25,6 +25,7 @@ from .models import Account, AccountType, StudentProfile
 from .serializers import (
     AccountSerializer,
     CompleteSignUpSerializer,
+    StudentDirectoryPagination,
     StudentProfileSerializer,
     public_student_profile,
     username_problem,
@@ -102,18 +103,15 @@ class StudentDirectoryView(APIView):
         require_student(request)
         from spots.models import StudySpot
 
+        parsed = StudentDirectoryPagination(data=request.query_params)
+        parsed.is_valid(raise_exception=True)
+        offset = parsed.validated_data["offset"]
         query = request.query_params.get("q", "").strip()
         course = request.query_params.get("course", "").strip()
         topic = request.query_params.get("topic", "").strip()
         spot_id = request.query_params.get("spot", "").strip()
         if len(spot_id) > 255:
             raise ValidationError({"spot": "Study spot identifier must be at most 255 characters."})
-        try:
-            offset = int(request.query_params.get("offset", "0"))
-        except ValueError as error:
-            raise ValidationError({"offset": "Offset must be a non-negative integer."}) from error
-        if offset < 0:
-            raise ValidationError({"offset": "Offset must be a non-negative integer."})
         if max(map(len, (query, course, topic))) > 100:
             raise ValidationError("Search terms must be at most 100 characters.")
         profiles = (
