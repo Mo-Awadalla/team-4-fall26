@@ -23,6 +23,7 @@ const post: BoardPost = {
 	created_at: '2026-11-25T12:00:00Z',
 	updated_at: '2026-11-25T12:00:00Z',
 	comment_count: 1,
+	is_pinned: false,
 	can_edit: false,
 	can_delete: false,
 	can_report: false
