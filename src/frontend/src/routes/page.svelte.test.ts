@@ -765,3 +765,216 @@ describe('the search shortcut', () => {
 		expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'library'.length]);
 	});
 });
+
+describe('validation errors', () => {
+	const overlong = 'x'.repeat(200);
+	const message = 'Ensure this field has no more than 120 characters.';
+	const searchMessage = `Search: ${message}`;
+	const campusMessage = `Campus: ${message}`;
+
+	beforeEach(() => {
+		const fallback = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(input), window.location.origin);
+			if (!['/api/spots', '/api/spots/search', '/api/spots/facets'].includes(url.pathname)) {
+				return fallback(input, init);
+			}
+			calls.push({ path: url.pathname, parameters: url.searchParams });
+
+			const details = ['q', 'university']
+				.filter((field) => (url.searchParams.get(field)?.length ?? 0) > 120)
+				.map((field) => ({ field: `query.${field}`, message, type: 'string_too_long' }));
+			if (details.length) {
+				return Response.json(
+					{
+						error: {
+							code: 'validation_error',
+							message: 'The request could not be validated.',
+							details
+						}
+					},
+					{ status: 422 }
+				);
+			}
+			if (url.pathname === '/api/spots/facets') {
+				return json(
+					url.searchParams.has('q') ? { ...FACETS, free_public_wifi: 0, indoor_seating: 0 } : FACETS
+				);
+			}
+			return json(
+				onePage(
+					url.searchParams.has('q')
+						? spot('facdb:bobst', 'Bobst Library')
+						: spot('facdb:allerton', 'Allerton Library'),
+					false
+				)
+			);
+		}) as typeof globalThis.fetch;
+	});
+
+	function expectNoRefusedFacets(): void {
+		expect(
+			facetRequests().some(
+				(call) =>
+					(call.parameters.get('q')?.length ?? 0) > 120 ||
+					(call.parameters.get('university')?.length ?? 0) > 120
+			)
+		).toBe(false);
+	}
+
+	it('explains an overlong search without sending it to the facets endpoint', async () => {
+		renderHome();
+		await expect.element(page.getByText('(34)')).toBeInTheDocument();
+
+		await box().fill(overlong);
+		await searchButton().click();
+
+		await expect.element(page.getByRole('alert')).toHaveTextContent(searchMessage);
+		await expect
+			.element(page.getByText('The request could not be validated.', { exact: true }))
+			.not.toBeInTheDocument();
+		expect((box().element() as HTMLInputElement).value).toBe(overlong);
+		expectNoRefusedFacets();
+	});
+
+	it('recovers zero counts after a refused search and narrows them again after correction', async () => {
+		renderHome();
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await expect.element(page.getByText('(0)', { exact: true }).nth(1)).toBeInTheDocument();
+
+		await box().fill(overlong);
+		await searchButton().click();
+		await expect.element(page.getByRole('alert')).toHaveTextContent(searchMessage);
+		await expect.element(page.getByText('(34)')).toBeInTheDocument();
+		await expect.element(page.getByText('(3)')).toBeInTheDocument();
+		expectNoRefusedFacets();
+
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await expect.element(page.getByText('(0)', { exact: true }).nth(1)).toBeInTheDocument();
+		await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+		expect(facetRequests().at(-1)?.parameters.get('q')).toBe('library');
+	});
+
+	it('labels a refused Campus filter and keeps the valid search in the facet scope', async () => {
+		renderHome();
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await openFilters();
+
+		await page.getByLabelText(/^Campus/).fill(overlong);
+		await searchButton().click();
+
+		await expect.element(page.getByRole('alert')).toHaveTextContent(campusMessage);
+		expect((page.getByLabelText(/^Campus/).element() as HTMLInputElement).value).toBe(overlong);
+		expect(facetRequests().at(-1)?.parameters.get('q')).toBe('library');
+		expect(facetRequests().at(-1)?.parameters.has('university')).toBe(false);
+		expectNoRefusedFacets();
+	});
+
+	it('labels both refused fields and excludes both from the facet scope', async () => {
+		renderHome();
+		await openFilters();
+
+		await box().fill(overlong);
+		await page.getByLabelText(/^Campus/).fill(overlong);
+		await searchButton().click();
+
+		await expect
+			.element(page.getByRole('alert'))
+			.toHaveTextContent(`${searchMessage} ${campusMessage}`);
+		await expect.element(page.getByText('(34)')).toBeInTheDocument();
+		await expect.element(page.getByText('(3)')).toBeInTheDocument();
+		expectNoRefusedFacets();
+	});
+
+	it('explains a refused Wander search and clears its notice on the next valid search', async () => {
+		renderHome();
+		await box().fill(overlong);
+		await searchButton().click();
+		await expect.element(page.getByRole('alert')).toBeInTheDocument();
+
+		await page.getByRole('button', { name: 'Wander' }).click();
+
+		await expect
+			.poll(() => document.querySelector('.wander-notice')?.textContent)
+			.toBe(searchMessage);
+
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await expect.poll(() => document.querySelector('.wander-notice')).toBeNull();
+	});
+
+	it('returns to idle without an alert when the refused query is cleared', async () => {
+		renderHome();
+		await box().fill(overlong);
+		await searchButton().click();
+		await expect.element(page.getByRole('alert')).toBeInTheDocument();
+
+		await box().clear();
+
+		await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('region', { name: 'Search results' }))
+			.not.toBeInTheDocument();
+		await expect.element(page.getByText('Searching…', { exact: true })).not.toBeInTheDocument();
+	});
+
+	it.each(['network_error', 'database_unavailable'])(
+		'keeps the existing filter counts and controls after %s',
+		async (code) => {
+			const fallback = globalThis.fetch;
+			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = new URL(String(input), window.location.origin);
+				if (url.pathname === '/api/spots/search' && url.searchParams.get('q') === 'cafe') {
+					calls.push({ path: url.pathname, parameters: url.searchParams });
+					if (code === 'network_error') throw new TypeError('Failed to fetch');
+					return Response.json(
+						{ error: { code, message: 'The database is unavailable.', details: [] } },
+						{ status: 503 }
+					);
+				}
+				if (url.pathname === '/api/spots/facets' && url.searchParams.get('q') === 'cafe') {
+					calls.push({ path: url.pathname, parameters: url.searchParams });
+					return json({
+						...FACETS,
+						boroughs: [],
+						categories: [],
+						universities: [],
+						free_public_wifi: 0,
+						indoor_seating: 0
+					});
+				}
+				return fallback(input, init);
+			}) as typeof globalThis.fetch;
+			renderHome();
+			await openFilters();
+			await page.getByLabelText(/^Borough/).selectOptions('Bronx');
+			await expect.element(page.getByText('Allerton Library')).toBeInTheDocument();
+			await expect.element(page.getByText('(34)')).toBeInTheDocument();
+			await expect.element(page.getByText('(3)')).toBeInTheDocument();
+
+			await box().fill('cafe');
+			await searchButton().click();
+
+			await expect
+				.element(page.getByRole('alert'))
+				.toHaveTextContent(
+					code === 'network_error'
+						? 'Could not reach StudySpot. Check your connection and try again.'
+						: 'The study-spot database is unavailable. Try again shortly.'
+				);
+			await expect.element(page.getByText('(34)')).toBeInTheDocument();
+			await expect.element(page.getByText('(3)')).toBeInTheDocument();
+			await expect.element(page.getByLabelText(/^Borough/)).toHaveValue('Bronx');
+			await expect.element(page.getByLabelText(/^Type/)).toBeEnabled();
+			await expect.element(page.getByLabelText(/^Campus/)).toBeEnabled();
+			expect(facetRequests().some((call) => call.parameters.get('q') === 'cafe')).toBe(false);
+		}
+	);
+});

@@ -451,3 +451,72 @@ describe('listReviews', () => {
 		expect((failure as ApiError).status).toBe(404);
 	});
 });
+
+describe('validation errors', () => {
+	const details = [
+		{
+			field: 'query.q',
+			message: 'Ensure this field has no more than 120 characters.',
+			type: 'string_too_long'
+		}
+	];
+	const envelope = {
+		error: {
+			code: 'validation_error',
+			message: 'The request could not be validated.',
+			details
+		}
+	};
+
+	it('preserves the search validation details for field-aware feedback', async () => {
+		const { fetcher } = recorder(() => json(envelope, 422));
+
+		const failure = await searchSpots('x'.repeat(200), { fetcher }).catch(
+			(error: unknown) => error
+		);
+
+		expect(failure).toBeInstanceOf(ApiError);
+		expect(failure).toMatchObject({
+			code: 'validation_error',
+			message: 'The request could not be validated.',
+			status: 422,
+			details
+		});
+	});
+
+	it('preserves the facets error envelope, including its field details', async () => {
+		const { fetcher } = recorder(() => json(envelope, 422));
+
+		const failure = await fetchFacets({ query: 'x'.repeat(200), fetcher }).catch(
+			(error: unknown) => error
+		);
+
+		expect(failure).toBeInstanceOf(ApiError);
+		expect(failure).toMatchObject({
+			code: 'validation_error',
+			message: 'The request could not be validated.',
+			status: 422,
+			details
+		});
+	});
+
+	it.each([
+		[414, null],
+		[414, '<html>URI Too Long</html>'],
+		[431, null],
+		[431, '<html>Request Header Fields Too Large</html>']
+	])('recognizes HTTP %i without a JSON envelope (%s)', async (status, body) => {
+		const { fetcher } = recorder(() => new Response(body, { status }));
+
+		const failure = await searchSpots('x'.repeat(200), { fetcher }).catch(
+			(error: unknown) => error
+		);
+
+		expect(failure).toBeInstanceOf(ApiError);
+		expect(failure).toMatchObject({
+			code: 'request_too_long',
+			message: 'The search request is too long.',
+			status
+		});
+	});
+});
