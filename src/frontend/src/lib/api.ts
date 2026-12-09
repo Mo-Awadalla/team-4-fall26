@@ -52,21 +52,25 @@ export function isErrorEnvelope(body: unknown): body is ErrorEnvelope {
 /** The dependency tests replace, rather than reaching for a global stub. */
 export type Fetcher = typeof globalThis.fetch;
 
-/** `Page` is trusted, not checked: the caller names the shape its endpoint serves. */
-async function get<Page>(
+async function get<Body>(
 	path: string,
 	parameters: URLSearchParams,
 	fetcher: Fetcher
-): Promise<Page> {
+): Promise<Body> {
+	const search = parameters.toString();
 	let response: Response;
 	try {
-		response = await fetcher(`${path}?${parameters}`, {
+		response = await fetcher(search ? `${path}?${search}` : path, {
 			headers: { accept: 'application/json' }
 		});
 	} catch {
 		// A network failure has no status and no envelope, so it gets a code of
 		// its own rather than being reported as whatever the last status was.
 		throw new ApiError('network_error', 'Could not reach the StudySpot API.', 0);
+	}
+
+	if (response.status === 414 || response.status === 431) {
+		throw new ApiError('request_too_long', 'The search request is too long.', response.status);
 	}
 
 	let body: unknown;
@@ -82,12 +86,17 @@ async function get<Page>(
 
 	if (!response.ok) {
 		if (isErrorEnvelope(body)) {
-			throw new ApiError(body.error.code, body.error.message, response.status);
+			throw new ApiError(
+				body.error.code,
+				body.error.message,
+				response.status,
+				body.error.details ?? []
+			);
 		}
 		throw new ApiError('error', `The API returned ${response.status}.`, response.status);
 	}
 
-	return body as Page;
+	return body as Body;
 }
 
 export type SearchOptions = {
@@ -223,25 +232,10 @@ export type FacetOptions = {
  * what picking that value returns. Counted over the whole snapshot, every one
  * of them stops being true as soon as anything else is narrowing the results.
  */
-export async function fetchFacets(options: FacetOptions = {}): Promise<Facets> {
+export function fetchFacets(options: FacetOptions = {}): Promise<Facets> {
 	const { fetcher = globalThis.fetch } = options;
 
 	const parameters = withFilters(new URLSearchParams(), options.filters);
 	if (options.query) parameters.set('q', options.query);
-	// Left bare when nothing is in force, rather than ending in a lone `?`.
-	const search = parameters.toString();
-	const path = search ? `/api/spots/facets?${search}` : '/api/spots/facets';
-
-	let response: Response;
-	try {
-		response = await fetcher(path, { headers: { accept: 'application/json' } });
-	} catch {
-		throw new ApiError('network_error', 'Could not reach the StudySpot API.', 0);
-	}
-
-	if (!response.ok) {
-		throw new ApiError('error', `The API returned ${response.status}.`, response.status);
-	}
-
-	return (await response.json()) as Facets;
+	return get<Facets>('/api/spots/facets', parameters, fetcher);
 }

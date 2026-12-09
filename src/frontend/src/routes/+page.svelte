@@ -30,7 +30,14 @@
 		listSpotsNear,
 		searchSpots
 	} from '$lib/api';
-	import type { Facets, Near, NearbySpot, SpotFilters, StudySpot } from '$lib/contract';
+	import type {
+		ErrorDetail,
+		Facets,
+		Near,
+		NearbySpot,
+		SpotFilters,
+		StudySpot
+	} from '$lib/contract';
 	import { locate } from '$lib/near';
 	import type { PageProps } from './$types';
 
@@ -84,6 +91,16 @@
 	});
 
 	type Status = 'idle' | 'searching' | 'loaded' | 'error';
+
+	type Applied = { query: string; filters: SpotFilters; near: Near | null };
+
+	const FIELD_LABELS: Record<string, string> = {
+		'query.q': 'Search',
+		'query.university': 'Campus',
+		'query.borough': 'Borough',
+		'query.category': 'Type',
+		'query.near_neighborhood': 'Near neighborhood'
+	};
 
 	let status = $state<Status>('idle');
 	let query = $state('');
@@ -162,20 +179,7 @@
 	 */
 	let view = $state<'list' | 'map'>('list');
 
-	/**
-	 * The query and filters the shown results came from.
-	 *
-	 * `query` is what the search box shows, which is not the same thing: the box
-	 * can be typed in, or emptied, without being submitted. Paging has to repeat
-	 * the request that produced the visible page, and the empty-state message has
-	 * to name the query that actually found nothing, so both read this instead.
-	 *
-	 * `run()` records it when it issues a request rather than when one returns,
-	 * which is sound because of the `latestSearch` guard below: only the most
-	 * recently issued request is allowed to write results, so it is also the one
-	 * that wrote this.
-	 */
-	let applied = $state<{ query: string; filters: SpotFilters; near: Near | null }>({
+	let applied = $state<Applied>({
 		query: '',
 		filters: {},
 		near: null
@@ -255,15 +259,77 @@
 	// Nothing should fire after the page is gone.
 	$effect(() => () => clearTimeout(typingTimer));
 
+	function withoutRefused(asked: Applied, details: ErrorDetail[]): Applied {
+		if (!details.length || details.some((detail) => !detail.field?.startsWith('query.'))) {
+			return { query: '', filters: {}, near: null };
+		}
+
+		const refused = new Set(details.map((detail) => detail.field));
+		const filters = { ...asked.filters };
+		for (const key of Object.keys(filters) as (keyof SpotFilters)[]) {
+			if (refused.has(`query.${key}`)) delete filters[key];
+		}
+		return {
+			query: refused.has('query.q') ? '' : asked.query,
+			filters,
+			near:
+				refused.has('query.near_neighborhood') ||
+				refused.has('query.near_lat') ||
+				refused.has('query.near_lng')
+					? null
+					: asked.near
+		};
+	}
+
+	function sameApplied(a: Applied, b: Applied): boolean {
+		if (a.query !== b.query) return false;
+		if (a.near !== b.near) {
+			if (a.near === null || b.near === null) return false;
+			if (a.near.kind === 'point') {
+				if (
+					b.near.kind !== 'point' ||
+					a.near.latitude !== b.near.latitude ||
+					a.near.longitude !== b.near.longitude
+				) {
+					return false;
+				}
+			} else if (b.near.kind !== 'neighborhood' || a.near.name !== b.near.name) {
+				return false;
+			}
+		}
+		const keys = Object.keys(a.filters) as (keyof SpotFilters)[];
+		return (
+			keys.length === Object.keys(b.filters).length &&
+			keys.every((key) => a.filters[key] === b.filters[key])
+		);
+	}
+
+	function setApplied(next: Applied): void {
+		if (!sameApplied(applied, next)) applied = next;
+	}
+
 	function describe(error: unknown): string {
 		if (error instanceof ApiError) {
-			// The database being unavailable is worth saying plainly; everything
-			// else is reported in the API's own words.
 			if (error.code === 'database_unavailable') {
 				return 'The study-spot database is unavailable. Try again shortly.';
 			}
 			if (error.code === 'network_error') {
 				return 'Could not reach StudySpot. Check your connection and try again.';
+			}
+			if (error.code === 'request_too_long') {
+				return 'That search is too long to send. Shorten it and try again.';
+			}
+			if (error.code === 'validation_error') {
+				const messages = error.details
+					.filter((detail) => detail.message.trim())
+					.map((detail) => {
+						const label =
+							detail.field && Object.hasOwn(FIELD_LABELS, detail.field)
+								? FIELD_LABELS[detail.field]
+								: undefined;
+						return label ? `${label}: ${detail.message}` : detail.message;
+					});
+				return [...new Set(messages)].join(' ') || error.message;
 			}
 			return error.message;
 		}
@@ -280,11 +346,13 @@
 	async function run(everything = false): Promise<void> {
 		const search = ++latestSearch;
 		const trimmed = query.trim();
-		const filtering = Object.keys(filters).length > 0;
+		const asked: Applied = { query: trimmed, filters: { ...filters }, near };
+		const filtering = Object.keys(asked.filters).length > 0;
+		wanderNotice = '';
 
-		applied = { query: trimmed, filters: { ...filters }, near };
-
-		if (!trimmed && !filtering && near === null && !everything) {
+		if (!asked.query && !filtering && asked.near === null && !everything) {
+			setApplied(asked);
+			errorMessage = '';
 			status = 'idle';
 			spots = [];
 			total = 0;
@@ -296,13 +364,14 @@
 		errorMessage = '';
 
 		try {
-			const page = trimmed
-				? await searchSpots(trimmed, { limit: DEFAULT_LIMIT, filters })
-				: near
-					? await listSpotsNear(near, { limit: DEFAULT_LIMIT, filters })
-					: await listSpots({ limit: DEFAULT_LIMIT, filters });
+			const page = asked.query
+				? await searchSpots(asked.query, { limit: DEFAULT_LIMIT, filters: asked.filters })
+				: asked.near
+					? await listSpotsNear(asked.near, { limit: DEFAULT_LIMIT, filters: asked.filters })
+					: await listSpots({ limit: DEFAULT_LIMIT, filters: asked.filters });
 			if (search !== latestSearch) return;
 
+			setApplied(asked);
 			spots = page.items;
 			total = page.pagination.total;
 			hasMore = page.pagination.has_more;
@@ -310,6 +379,11 @@
 		} catch (error) {
 			if (search !== latestSearch) return;
 
+			if (error instanceof ApiError && error.code === 'validation_error') {
+				setApplied(withoutRefused(asked, error.details));
+			} else if (error instanceof ApiError && error.code === 'request_too_long') {
+				setApplied({ query: '', filters: {}, near: null });
+			}
 			errorMessage = describe(error);
 			spots = [];
 			total = 0;
@@ -394,8 +468,10 @@
 		wandering = true;
 		wanderNotice = '';
 		const text = query.trim();
+		const currentFilters = { ...filters };
+		const search = latestSearch;
 		const find = (offset: number) => {
-			const options = { limit: 1, offset, filters };
+			const options = { limit: 1, offset, filters: currentFilters };
 			return text ? searchSpots(text, options) : listSpots(options);
 		};
 
@@ -405,14 +481,16 @@
 			const pick =
 				total > 1 ? (await find(Math.floor(Math.random() * total))).items[0] : first.items[0];
 			if (!pick) {
-				wanderNotice = text
-					? `Nothing matches ${text}. Try another word, or clear a filter.`
-					: 'Nothing matches these filters. Clear one and try again.';
+				if (search === latestSearch) {
+					wanderNotice = text
+						? `Nothing matches ${text}. Try another word, or clear a filter.`
+						: 'Nothing matches these filters. Clear one and try again.';
+				}
 				return;
 			}
 			await goto(resolve(`/spots/${pick.id}` as '/'));
 		} catch (error) {
-			wanderNotice = describe(error);
+			if (search === latestSearch) wanderNotice = describe(error);
 		} finally {
 			wandering = false;
 		}
@@ -484,7 +562,7 @@
 	});
 
 	async function handleShowMore(): Promise<void> {
-		if (loadingMore) return;
+		if (loadingMore || status !== 'loaded') return;
 		const search = latestSearch;
 		loadingMore = true;
 
